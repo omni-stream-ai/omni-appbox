@@ -1,0 +1,1960 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>AppBox · 远程工作台</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17211f;
+      --muted: #78817c;
+      --soft-muted: #9aa39d;
+      --line: #e6e9e3;
+      --paper: #fff;
+      --canvas: #f4f5f1;
+      --green: #2d745c;
+      --green-dark: #205c47;
+      --green-wash: #eaf4ee;
+      --lime: #d2ee83;
+      --amber: #b96b28;
+      --amber-wash: #fbf1e4;
+      --red: #c74c43;
+      --red-wash: #fbefed;
+      --shadow: 0 18px 48px rgba(31, 45, 38, .07), 0 2px 8px rgba(31, 45, 38, .035);
+      --radius: 18px;
+      font-family: Inter, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background:
+        radial-gradient(ellipse at 76% -20%, rgba(215, 233, 199, .45), transparent 42rem),
+        var(--canvas);
+      font-size: 14px;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select { font: inherit; }
+    button { cursor: pointer; }
+    button:disabled, input:disabled { cursor: not-allowed; opacity: .48; }
+    .app-shell { min-height: 100vh; display: grid; grid-template-columns: 264px minmax(0, 1fr); }
+    .app-shell[hidden] { display: none; }
+    .rail {
+      position: sticky; top: 0; height: 100vh; min-height: 640px;
+      display: flex; flex-direction: column; gap: 28px;
+      padding: 26px 16px 18px;
+      background: #fbfcf9; border-right: 1px solid var(--line);
+    }
+    .brand { display: flex; align-items: center; gap: 11px; padding: 0 10px; }
+    .brand-mark {
+      display: grid; place-items: center; width: 36px; height: 36px;
+      border-radius: 12px; color: #173a2d; background: var(--lime);
+    }
+    .brand-mark svg { width: 22px; height: 22px; }
+    .brand-title { font-size: 15px; font-weight: 750; letter-spacing: -.04em; }
+    .brand-sub { margin-top: 2px; color: var(--muted); font-size: 11px; }
+    .rail-label {
+      padding: 0 10px; color: #9aa39d; font-size: 10px;
+      font-weight: 750; letter-spacing: .13em; text-transform: uppercase;
+    }
+    .rail-nav { display: grid; gap: 5px; }
+    .nav-link {
+      display: flex; align-items: center; gap: 11px; width: 100%; padding: 10px 11px;
+      border: 0; border-radius: 11px; text-align: left; color: #65706a;
+      background: transparent; font-size: 13px; font-weight: 550; transition: .18s ease;
+    }
+    .nav-link:hover { color: var(--ink); background: #f0f3ee; }
+    .nav-link.active { color: var(--green-dark); background: var(--green-wash); font-weight: 700; }
+    .nav-link svg { width: 17px; height: 17px; flex: none; }
+    .rail-sessions { min-height: 0; display: flex; flex: 1; flex-direction: column; }
+    .rail-sessions-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .count {
+      min-width: 22px; padding: 2px 7px; border-radius: 20px;
+      color: #707a74; background: #edf0ec; text-align: center; font-size: 11px; font-weight: 700;
+    }
+    .session-list { display: grid; gap: 4px; overflow: auto; padding: 0 2px 0 0; }
+    .session-item {
+      display: grid; grid-template-columns: 9px minmax(0, 1fr); align-items: start; gap: 10px;
+      width: 100%; padding: 10px 9px; border: 1px solid transparent; border-radius: 12px;
+      color: inherit; background: transparent; text-align: left; transition: .16s ease;
+    }
+    .session-item:hover { background: #f2f4f0; }
+    .session-item.selected { border-color: #d8e8dd; background: #edf5ef; }
+    .session-dot { width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; background: #95a29a; }
+    .session-dot.desktop { background: #61a57f; box-shadow: 0 0 0 3px #dcefe2; }
+    .session-name { overflow: hidden; color: #38433d; font-size: 12px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+    .session-detail { overflow: hidden; margin-top: 4px; color: #87918b; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+    .rail-bottom { display: grid; gap: 12px; }
+    .connection-note { display: flex; align-items: center; gap: 8px; padding: 10px 11px; border: 1px solid #e9ece7; border-radius: 12px; color: #68736c; background: #fff; font-size: 11px; }
+    .connection-dot { width: 7px; height: 7px; border-radius: 50%; background: #4aa879; box-shadow: 0 0 0 3px #e4f3e9; }
+    .user-strip { display: flex; align-items: center; gap: 10px; padding: 7px 5px 0; }
+    .user-avatar { display: grid; place-items: center; width: 33px; height: 33px; border-radius: 11px; color: #365745; background: #e1ebdf; font-size: 12px; font-weight: 800; }
+    .user-meta { flex: 1; min-width: 0; }
+    .user-name { font-size: 12px; font-weight: 700; }
+    .user-role { margin-top: 2px; color: var(--muted); font-size: 11px; }
+    .quiet-icon { display: grid; place-items: center; width: 31px; height: 31px; border: 0; border-radius: 9px; color: #79837d; background: transparent; }
+    .quiet-icon:hover { color: var(--ink); background: #f0f2ee; }
+    .quiet-icon svg { width: 16px; height: 16px; }
+    .main { min-width: 0; padding: 28px clamp(18px, 3.2vw, 48px) 36px; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 0 0 26px; }
+    .crumbs { display: flex; align-items: center; gap: 8px; color: #859088; font-size: 12px; }
+    .crumbs span:last-child { color: #44514a; font-weight: 650; }
+    .top-actions { display: flex; align-items: center; gap: 9px; }
+    .live-pill { display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px; border: 1px solid #e1e9df; border-radius: 999px; color: #65736a; background: rgba(255,255,255,.7); font-size: 11px; }
+    .live-pill .connection-dot { width: 6px; height: 6px; box-shadow: none; }
+    .page-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; margin-bottom: 22px; }
+    h1 { margin: 0; font-size: clamp(24px, 2.1vw, 31px); letter-spacing: -.055em; line-height: 1.13; }
+    .page-description { margin: 8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; margin-bottom: 19px; }
+    .stat-card { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 15px 16px; border: 1px solid #eaede8; border-radius: 14px; background: rgba(255,255,255,.75); }
+    .stat-icon { display: grid; place-items: center; flex: none; width: 35px; height: 35px; border-radius: 11px; color: #3b7256; background: #edf4e8; }
+    .stat-icon.amber { color: #a56829; background: #fbf0e1; }
+    .stat-icon.blue { color: #547481; background: #eaf1f2; }
+    .stat-icon svg { width: 17px; height: 17px; }
+    .stat-label { overflow: hidden; color: #818b84; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+    .stat-value { margin-top: 3px; font-size: 20px; font-weight: 750; letter-spacing: -.04em; }
+    .workspace-grid { display: grid; grid-template-columns: minmax(0, 1fr) 302px; align-items: start; gap: 18px; }
+    .column { display: grid; align-content: start; gap: 17px; min-width: 0; }
+    .panel { min-width: 0; overflow: hidden; border: 1px solid #e8ebe5; border-radius: var(--radius); background: var(--paper); box-shadow: var(--shadow); }
+    .panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 15px; padding: 18px 19px 15px; }
+    .panel-title { margin: 0; font-size: 14px; font-weight: 750; letter-spacing: -.02em; }
+    .panel-caption { margin: 5px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+    .viewer-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; width: 100%; }
+    .session-heading { min-width: 0; }
+    .selected-title { overflow: hidden; margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -.025em; text-overflow: ellipsis; white-space: nowrap; }
+    .selected-meta { overflow: hidden; margin-top: 5px; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+    .badge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 9px; }
+    .badge { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 20px; color: #657169; background: #f1f3f0; font-size: 10px; font-weight: 650; white-space: nowrap; }
+    .badge.green { color: #33714f; background: #eaf4ec; }
+    .badge.orange { color: #996126; background: #fbf0e2; }
+    .badge.red { color: #a14940; background: #fbefed; }
+    .badge .mini-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+    .viewer-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; max-width: 64%; }
+    .btn {
+      display: inline-flex; justify-content: center; align-items: center; gap: 7px;
+      min-height: 34px; padding: 0 11px; border: 1px solid #e1e6e0; border-radius: 9px;
+      color: #47544c; background: #fff; font-size: 11px; font-weight: 650; transition: .16s ease;
+    }
+    .btn:hover:not(:disabled) { border-color: #cad8ce; background: #f8faf7; }
+    .btn svg { width: 14px; height: 14px; }
+    .btn.primary { border-color: var(--green); color: #fff; background: var(--green); }
+    .btn.primary:hover:not(:disabled) { border-color: var(--green-dark); background: var(--green-dark); }
+    .btn.soft { border-color: #dfebe1; color: var(--green-dark); background: #edf5ef; }
+    .btn.danger { border-color: #f0d9d5; color: #a84a42; background: #fff9f8; }
+    .btn.danger:hover:not(:disabled) { background: var(--red-wash); }
+    .btn.compact { min-height: 30px; padding: 0 9px; font-size: 10px; }
+    .stage-wrap { padding: 0 17px; }
+    .screen-viewport {
+      position: relative; display: grid; place-items: center; overflow: hidden; width: 100%;
+      aspect-ratio: 16 / 9; border: 1px solid #202a28; border-radius: 12px;
+      outline: none; background:
+        radial-gradient(ellipse at 50% 45%, rgba(58,76,67,.52), transparent 65%),
+        #111a19;
+      touch-action: none; user-select: none;
+    }
+    .screen-viewport:focus-visible { box-shadow: 0 0 0 3px rgba(70, 143, 100, .35); }
+    .screen-viewport.interactive { cursor: crosshair; }
+    .screen-viewport img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+    .screen-empty { display: grid; justify-items: center; gap: 8px; max-width: 260px; padding: 18px; color: #c5d0c9; text-align: center; }
+    .screen-empty[hidden] { display: none; }
+    .screen-empty .screen-icon { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 3px; border: 1px solid rgba(211,231,217,.14); border-radius: 15px; color: #c6e4d0; background: rgba(218,240,222,.07); }
+    .screen-icon svg { width: 21px; height: 21px; }
+    .empty-title { color: #e5eee8; font-size: 13px; font-weight: 700; }
+    .empty-copy { color: #9eaea4; font-size: 11px; line-height: 1.6; }
+    .frame-status { position: absolute; right: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid rgba(255,255,255,.12); border-radius: 20px; color: #d6e1da; background: rgba(10,18,15,.64); backdrop-filter: blur(8px); font-size: 10px; }
+    .frame-status .connection-dot { width: 6px; height: 6px; box-shadow: none; }
+    .frame-status.error .connection-dot { background: #e47a65; }
+    .viewer-hint { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 19px 13px; color: #8b958e; font-size: 10px; line-height: 1.5; }
+    .viewer-hint strong { color: #5e6b62; font-weight: 650; }
+    .control-dock { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 12px 17px 15px; border-top: 1px solid #f0f2ee; background: #fcfdfa; }
+    .type-form { display: flex; min-width: 0; gap: 7px; }
+    .text-input {
+      min-width: 0; width: 100%; min-height: 36px; padding: 0 11px;
+      border: 1px solid #e2e7e1; border-radius: 9px; outline: none;
+      color: var(--ink); background: #fff; font-size: 12px;
+    }
+    .text-input:focus { border-color: #8eb49a; box-shadow: 0 0 0 3px rgba(83,144,100,.12); }
+    .text-input::placeholder { color: #a0aaa3; }
+    .key-strip { display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
+    .key-btn { min-width: 34px; height: 34px; padding: 0 8px; border: 1px solid #e4e8e3; border-radius: 8px; color: #66716a; background: #fff; font-size: 10px; font-weight: 650; }
+    .key-btn:hover:not(:disabled) { border-color: #cad8ce; color: var(--green-dark); background: #f5f9f5; }
+    .dock-foot { display: flex; justify-content: space-between; align-items: center; gap: 9px; grid-column: 1 / -1; color: #98a29b; font-size: 10px; }
+    .small-key { display: inline-grid; place-items: center; min-width: 18px; height: 17px; margin: 0 2px; padding: 0 4px; border: 1px solid #e1e6e0; border-bottom-width: 2px; border-radius: 5px; color: #67736b; background: #fff; font: inherit; }
+    .form-body { display: grid; gap: 13px; padding: 0 18px 18px; }
+    .field { display: grid; gap: 6px; }
+    .field[hidden], [data-browser-field][hidden] { display: none; }
+    .field-label { color: #66716a; font-size: 11px; font-weight: 650; }
+    .field-hint { color: #99a29b; font-size: 10px; line-height: 1.45; }
+    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+    .form-submit { width: 100%; min-height: 38px; margin-top: 1px; }
+    .rule-note { display: flex; align-items: flex-start; gap: 8px; padding: 10px 11px; border: 1px solid #e7eee4; border-radius: 10px; color: #738078; background: #f7faf5; font-size: 10px; line-height: 1.55; }
+    .rule-note svg { flex: none; width: 14px; height: 14px; color: #698f70; }
+    .feed-panel .panel-head { align-items: center; padding-bottom: 12px; }
+    .feed-list { display: grid; gap: 0; padding: 0 17px 8px; }
+    .feed-item { display: grid; grid-template-columns: 9px minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 9px 0; border-top: 1px solid #f0f2ee; }
+    .feed-item:first-child { border-top: 0; }
+    .feed-mark { width: 7px; height: 7px; border-radius: 50%; background: #9bbca2; }
+    .feed-text { overflow: hidden; color: #58645c; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+    .feed-time { color: #a0a9a2; font-size: 10px; white-space: nowrap; }
+    .feed-empty { padding: 4px 0 10px; color: #9aa49d; font-size: 11px; }
+    .artifact-list { display: grid; padding: 0 17px 8px; }
+    .artifact-item { display: flex; align-items: center; gap: 9px; padding: 10px 0; border-top: 1px solid #f0f2ee; }
+    .artifact-item:first-child { border-top: 0; }
+    .file-icon { display: grid; place-items: center; flex: none; width: 30px; height: 32px; border: 1px solid #e8ece6; border-radius: 8px; color: #6f9077; background: #f6f9f4; }
+    .file-icon svg { width: 15px; height: 15px; }
+    .artifact-info { min-width: 0; flex: 1; }
+    .artifact-name { overflow: hidden; color: #505d54; font-size: 11px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+    .artifact-size { margin-top: 3px; color: #9aa49d; font-size: 10px; }
+    .artifact-download { width: 29px; height: 29px; }
+    .toast-region { position: fixed; z-index: 15; top: 18px; right: 18px; display: grid; gap: 8px; width: min(360px, calc(100vw - 36px)); pointer-events: none; }
+    .toast {
+      display: flex; align-items: flex-start; gap: 9px; padding: 12px 14px; border: 1px solid #e7eae5;
+      border-radius: 12px; color: #38463e; background: #fff; box-shadow: 0 12px 32px rgba(29,42,35,.14);
+      font-size: 12px; line-height: 1.55; animation: toast-in .2s ease-out;
+    }
+    .toast.error { border-color: #f0d7d2; color: #984a42; }
+    .toast-mark { flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: #57a271; }
+    .toast.error .toast-mark { background: #cc6256; }
+    @keyframes toast-in { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
+    .modal-backdrop, .gate-backdrop {
+      position: fixed; z-index: 20; inset: 0; display: grid; place-items: center; padding: 20px;
+      background: rgba(17, 27, 23, .48); backdrop-filter: blur(8px);
+    }
+    .modal-backdrop[hidden], .gate-backdrop[hidden] { display: none; }
+    .modal {
+      width: min(420px, 100%); padding: 22px; border: 1px solid rgba(255,255,255,.6);
+      border-radius: 18px; background: #fff; box-shadow: 0 24px 80px rgba(14,25,19,.22);
+    }
+    .modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+    #evidenceHistory { max-height: 85vh; overflow-y: auto; }
+    #evidenceRuns { gap: 5px; margin-top: 10px; }
+    .evidence-share-tools { margin-top: 12px; }
+    .evidence-share-tools .modal-actions:not([hidden]) { flex-wrap: wrap; justify-content: flex-start; margin-top: 8px; }
+    .evidence-share-tools [hidden] { display: none; }
+    .evidence-share-tools .token-result { width: 100%; margin-top: 8px; }
+    .shared-evidence { width: min(680px, calc(100% - 32px)); margin: 32px auto; }
+    .shared-evidence .panel-caption { overflow-wrap: anywhere; }
+    .artifact-info [role="status"]:empty { margin: 0; }
+    .modal-title { margin: 0; font-size: 17px; letter-spacing: -.03em; }
+    .modal-copy { margin: 7px 0 18px; color: #77827a; font-size: 12px; line-height: 1.6; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+    .token-result { overflow-wrap: anywhere; padding: 13px; border: 1px solid #e2e9df; border-radius: 10px; color: #345c43; background: #f6faf4; font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px; line-height: 1.6; }
+    .gate-backdrop { z-index: 30; background: rgba(17, 27, 23, .62); }
+    .gate-card {
+      width: min(440px, 100%); padding: 29px; border: 1px solid rgba(255,255,255,.7);
+      border-radius: 20px; background: #fbfcf9; box-shadow: 0 30px 90px rgba(10,20,14,.3);
+    }
+    .gate-brand { display: flex; align-items: center; gap: 11px; margin-bottom: 28px; }
+    .gate-card h2 { margin: 0; font-size: 23px; letter-spacing: -.05em; }
+    .gate-card p { margin: 9px 0 22px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+    .gate-error { min-height: 18px; margin-top: 8px; color: #b54d43; font-size: 11px; }
+    .gate-card .form-submit { margin-top: 5px; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    @media (max-width: 1120px) {
+      .app-shell { grid-template-columns: 232px minmax(0,1fr); }
+      .workspace-grid { grid-template-columns: minmax(0,1fr) 270px; gap: 13px; }
+      .rail { padding-left: 12px; padding-right: 12px; }
+      .viewer-actions { max-width: 60%; }
+      .btn { padding: 0 9px; }
+      .stats { gap: 9px; }
+      .stat-card { padding: 12px 11px; }
+    }
+    @media (max-width: 900px) {
+      .app-shell { display: block; }
+      .rail { position: relative; z-index: 5; display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 0 20px; width: 100%; height: auto; min-height: 0; padding: 13px 18px; border-right: 0; border-bottom: 1px solid var(--line); }
+      .brand { padding: 0; }
+      .rail-nav { display: flex; justify-content: flex-end; gap: 3px; }
+      .rail-nav .nav-link { width: auto; padding: 9px 10px; }
+      .rail-nav .nav-link span { display: none; }
+      .rail-sessions { grid-column: 1 / -1; margin-top: 12px; }
+      .rail-sessions-head { margin-bottom: 7px; }
+      .session-list { display: flex; overflow-x: auto; padding-bottom: 2px; }
+      .session-item { flex: 0 0 190px; }
+      .rail-bottom { display: none; }
+      .main { padding: 22px 22px 32px; }
+      .workspace-grid { grid-template-columns: minmax(0,1fr) 280px; }
+    }
+    @media (max-width: 720px) {
+      .main { padding: 18px 14px 28px; }
+      .topbar { margin-bottom: 18px; }
+      .page-heading { align-items: flex-start; margin-bottom: 17px; }
+      .live-pill { font-size: 0; width: 29px; height: 29px; justify-content: center; padding: 0; }
+      .live-pill .connection-dot { width: 7px; height: 7px; }
+      .stats { grid-template-columns: repeat(2, minmax(0,1fr)); }
+      .workspace-grid { grid-template-columns: 1fr; }
+      .secondary-column { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; }
+      .secondary-column .new-session-panel { grid-column: 1 / -1; }
+      .viewer-top { display: grid; }
+      .viewer-actions { justify-content: flex-start; max-width: 100%; }
+      .viewer-actions .btn { flex: 1 0 auto; }
+      .screen-viewport { aspect-ratio: 4 / 3; }
+      .viewer-hint { align-items: flex-start; flex-direction: column; gap: 4px; }
+      .control-dock { grid-template-columns: 1fr; }
+      .key-strip { justify-content: flex-start; }
+      .dock-foot { grid-column: 1; }
+    }
+    @media (max-width: 480px) {
+      .rail { grid-template-columns: 1fr auto; padding: 11px 13px; }
+      .brand-mark { width: 32px; height: 32px; }
+      .rail-nav { justify-content: flex-end; }
+      .rail-nav .nav-link { padding: 8px; }
+      .rail-nav .nav-link svg { width: 16px; height: 16px; }
+      .main { padding: 16px 10px 24px; }
+      .topbar { margin-bottom: 16px; }
+      .crumbs { font-size: 11px; }
+      .page-description { font-size: 12px; }
+      .stat-card { gap: 9px; padding: 11px 9px; }
+      .stat-icon { width: 31px; height: 31px; }
+      .stat-value { font-size: 18px; }
+      .panel { border-radius: 15px; }
+      .panel-head { padding: 15px 14px 13px; }
+      .stage-wrap { padding: 0 10px; }
+      .viewer-hint { padding: 9px 14px 11px; }
+      .control-dock { padding: 11px 10px 13px; }
+      .secondary-column { grid-template-columns: 1fr; }
+      .secondary-column .new-session-panel { grid-column: auto; }
+      .form-body { padding-right: 14px; padding-left: 14px; }
+      .feed-list, .artifact-list { padding-right: 14px; padding-left: 14px; }
+      .btn { min-height: 32px; }
+      .gate-card { padding: 23px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell" id="appShell" hidden>
+    <aside class="rail">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M5 7.2 12 3l7 4.2v9.6L12 21l-7-4.2V7.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m8.1 9 3.9 2.3 3.9-2.3M12 11.3V16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div><div class="brand-title">AppBox</div><div class="brand-sub">远程工作台</div></div>
+      </div>
+
+      <div>
+        <div class="rail-label" style="margin-bottom:9px">工作区</div>
+        <nav class="rail-nav" aria-label="主导航">
+          <button class="nav-link active" type="button" data-scroll="workspaceTop" aria-label="工作台">
+            <svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="4" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.6"/><rect x="13.5" y="4" width="7" height="4" rx="1.6" stroke="currentColor" stroke-width="1.6"/><rect x="13.5" y="11" width="7" height="9" rx="1.6" stroke="currentColor" stroke-width="1.6"/><rect x="3.5" y="14" width="7" height="6" rx="1.6" stroke="currentColor" stroke-width="1.6"/></svg><span>工作台</span>
+          </button>
+          <button class="nav-link" type="button" data-scroll="sessionPanel" aria-label="远程画面">
+            <svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="13" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M8 21h8M12 17.5V21M9 9.2l2.2 2.1L15.5 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>远程画面</span>
+          </button>
+          <button class="nav-link" type="button" data-scroll="artifactPanel" aria-label="产物">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M6.5 3.8h7l4 4v12.4H6.5a2 2 0 0 1-2-2V5.8a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M13.5 4v4h4M8 12h8M8 15.5h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>产物</span>
+          </button>
+        </nav>
+      </div>
+
+      <section class="rail-sessions" aria-labelledby="sessionsLabel">
+        <div class="rail-sessions-head">
+          <div class="rail-label" id="sessionsLabel">会话</div>
+          <span class="count" id="sessionCount">0</span>
+        </div>
+        <div class="session-list" id="sessionList">
+          <div class="feed-empty" style="padding:8px 10px">正在读取会话…</div>
+        </div>
+      </section>
+
+      <div class="rail-bottom">
+        <div class="connection-note"><span class="connection-dot"></span><span>与 AppBox 服务保持连接</span></div>
+        <div class="user-strip">
+          <div class="user-avatar" id="userAvatar">访</div>
+          <div class="user-meta"><div class="user-name">当前访问者</div><div class="user-role" id="roleLabel">等待认证</div></div>
+          <button class="quiet-icon" type="button" id="logoutButton" title="清除本次访问令牌" aria-label="退出">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M10 5H5.5A1.5 1.5 0 0 0 4 6.5v11A1.5 1.5 0 0 0 5.5 19H10M14 8l4 4-4 4M18 12H9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main" id="workspaceTop">
+      <div class="topbar">
+        <div class="crumbs"><span>AppBox</span><span>/</span><span>工作台</span></div>
+        <div class="top-actions"><div class="live-pill"><span class="connection-dot"></span>服务已连接</div></div>
+      </div>
+
+      <header class="page-heading">
+        <div>
+          <h1>远程工作台</h1>
+          <p class="page-description">查看远程会话画面，按需接管交互并管理运行产物。</p>
+        </div>
+      </header>
+
+      <section class="stats" aria-label="工作区概况">
+        <article class="stat-card">
+          <div class="stat-icon"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="4" width="17" height="13" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 20h8M12 17v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div>
+          <div><div class="stat-label">运行会话</div><div class="stat-value" id="statSessions">—</div></div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-icon blue"><svg viewBox="0 0 24 24" fill="none"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-9Z" stroke="currentColor" stroke-width="1.7"/><path d="M8 9h8M8 12h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div>
+          <div><div class="stat-label">交互桌面</div><div class="stat-value" id="statDesktops">—</div></div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-icon amber"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="3.1" fill="currentColor"/></svg></div>
+          <div><div class="stat-label">录制中</div><div class="stat-value" id="statRecording">—</div></div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M6 4.5h8.5L19 9v10.5H6a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 5v4h4M8 13h7M8 16h7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div>
+          <div><div class="stat-label">可用产物</div><div class="stat-value" id="statArtifacts">—</div></div>
+        </article>
+      </section>
+
+      <div class="workspace-grid">
+        <div class="column">
+          <section class="panel" id="sessionPanel" aria-labelledby="selectedTitle">
+            <div class="panel-head">
+              <div class="viewer-top">
+                <div class="session-heading">
+                  <h2 class="selected-title" id="selectedTitle">选择一个会话</h2>
+                  <div class="selected-meta" id="selectedMeta">从左侧会话列表打开远程画面</div>
+                  <div class="badge-row" id="selectedBadges"><span class="badge">尚未选择</span></div>
+                </div>
+                <div class="viewer-actions" id="sessionActions">
+                  <button class="btn compact" type="button" data-action="refresh">刷新</button>
+                </div>
+              </div>
+            </div>
+            <div class="stage-wrap">
+              <div class="screen-viewport" id="screenViewport" tabindex="0" role="application" aria-label="远程会话画面，可点击并使用键盘交互">
+                <img id="frameImage" alt="所选会话的远程浏览器画面" hidden>
+                <div class="screen-empty" id="screenEmpty">
+                  <div class="screen-icon"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="13" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M8 21h8M12 17.5V21M9 9.2l2.1 2.1L15 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+                  <div class="empty-title" id="screenEmptyTitle">等待选择会话</div>
+                  <div class="empty-copy" id="screenEmptyCopy">选择一个会话，即可在这里查看远程画面。</div>
+                </div>
+                <div class="frame-status" id="frameStatus"><span class="connection-dot"></span><span id="frameStatusText">等待画面</span></div>
+              </div>
+            </div>
+            <div class="viewer-hint">
+              <span id="interactionHint">选择交互桌面后，可点击画面或使用键盘操作。</span>
+              <span><strong id="frameDimensions">画面未连接</strong></span>
+            </div>
+            <div class="control-dock">
+              <form class="type-form" id="typeForm">
+                <label class="sr-only" for="typeInput">输入要发送到远程会话的文字</label>
+                <input class="text-input" id="typeInput" type="text" autocomplete="off" placeholder="输入并发送文字…" disabled>
+                <button class="btn primary" id="typeSubmit" type="submit" disabled>发送</button>
+              </form>
+              <div class="key-strip" aria-label="快捷键">
+                <button class="key-btn" type="button" data-key="Tab" disabled>Tab</button>
+                <button class="key-btn" type="button" data-key="Enter" disabled>回车</button>
+                <button class="key-btn" type="button" data-key="Backspace" disabled>⌫</button>
+                <button class="key-btn" type="button" data-key="Escape" disabled>Esc</button>
+                <button class="key-btn" type="button" data-action="scroll-up" disabled aria-label="向上滚动">↑</button>
+                <button class="key-btn" type="button" data-action="scroll-down" disabled aria-label="向下滚动">↓</button>
+              </div>
+              <div class="dock-foot">
+                <span id="controlFootnote">交互桌面获得控制权后即可输入。</span>
+                <span>点击画面后可使用键盘快捷键</span>
+              </div>
+            </div>
+          </section>
+          <section class="panel feed-panel" aria-labelledby="eventsTitle">
+            <div class="panel-head">
+              <div><h2 class="panel-title" id="eventsTitle">最近事件</h2><p class="panel-caption">所选会话的操作记录</p></div>
+              <button class="btn compact" type="button" data-action="events-refresh">刷新</button>
+            </div>
+            <div class="feed-list" id="eventList"><div class="feed-empty">选择会话后显示事件。</div></div>
+          </section>
+        </div>
+
+        <aside class="column secondary-column">
+          <section class="panel new-session-panel" id="newSessionPanel" aria-labelledby="newSessionTitle">
+            <div class="panel-head">
+              <h2 class="panel-title" id="newSessionTitle">创建会话</h2>
+              <div class="stat-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></div>
+            </div>
+            <form class="form-body" id="startForm">
+              <label class="field">
+                <span class="field-label">运行方式</span>
+                <select class="text-input" name="runtime">
+                  <option value="browser">无头浏览器</option>
+                  <option value="desktop">浏览器体验桌面</option>
+                  <option value="native">原生 Linux 应用</option>
+                  <option value="android">Android 体验桌面</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">项目名称</span>
+                <input class="text-input" name="project" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" placeholder="例如 orders-web">
+              </label>
+              <label class="field" data-browser-field>
+                <span class="field-label">起始地址或已保存项目</span>
+                <input class="text-input" name="target" maxlength="2048" placeholder="https://example.com、/path/to/site 或留空使用已保存项目">
+                <span class="field-hint">留空时按项目名称读取本机已保存的项目配置。</span>
+              </label>
+              <label class="field" data-browser-field>
+                <span class="field-label">浏览器 Profile</span>
+                <input class="text-input" name="profile" maxlength="128" placeholder="留空使用临时 Profile">
+              </label>
+              <label class="field-hint" id="enqueueField"><input type="checkbox" name="enqueue"> 加入启动队列</label>
+              <p class="field-hint" id="nativeConfigHint" hidden>填写已在 AppBox 保存启动命令的项目名称。</p>
+              <p class="field-hint" id="androidConfigHint" hidden>填写已在 AppBox 保存 Android 配置的项目名称。</p>
+              <section class="form-body" id="androidConfigPanel" hidden aria-label="Android 项目配置">
+                <button class="btn compact" type="button" id="loadAndroidConfig">读取 Android 项目配置</button>
+                <label class="field">
+                  <span class="field-label">Android AVD</span>
+                  <select class="text-input" id="androidAvd"><option value="">先读取可用 AVD</option></select>
+                </label>
+                <label class="field">
+                  <span class="field-label">APK 主机绝对路径</span>
+                  <input class="text-input" id="androidApk" maxlength="4096" placeholder="/absolute/path/to/app.apk">
+                </label>
+                <label class="field">
+                  <span class="field-label">Android 包名</span>
+                  <input class="text-input" id="androidPackage" maxlength="255" placeholder="com.example.app">
+                </label>
+                <button class="btn compact" type="button" id="saveAndroidConfig" disabled>保存 Android 配置</button>
+                <div class="field-hint" id="androidConfigStatus" role="status"></div>
+              </section>
+              <button class="btn primary form-submit" type="submit" id="startSubmit">启动会话</button>
+              <div class="field-hint" id="capacity"></div><div id="jobs"></div>
+              <button type="button" class="btn compact" id="previewClean">查看可清理空间</button>
+              <div class="field-hint" id="cleanSummary"></div>
+              <div class="rule-note">
+                <svg viewBox="0 0 24 24" fill="none"><path d="M12 3.8 20 7v5.3c0 4.2-3 6.5-8 8-5-1.5-8-3.8-8-8V7l8-3.2Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>需要交互时，可从会话操作中按需开启独立桌面。</span>
+              </div>
+            </form>
+          </section>
+
+          <section class="panel feed-panel" id="artifactPanel" aria-labelledby="artifactTitle">
+            <div class="panel-head">
+              <div><h2 class="panel-title" id="artifactTitle">产物</h2><p class="panel-caption">截图与录制文件</p></div>
+              <button class="quiet-icon" type="button" data-action="artifacts-refresh" title="刷新产物" aria-label="刷新产物"><svg viewBox="0 0 24 24" fill="none"><path d="M19 8a7.5 7.5 0 0 0-13.1-2L4 8M4 8V4m0 4h4m-3 8a7.5 7.5 0 0 0 13.1 2L20 16m0 0v4m0-4h-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            </div>
+            <button class="btn compact" type="button" data-action="evidence-history" id="evidenceHistoryButton" hidden>按项目查看验收历史</button>
+            <div class="artifact-list" id="artifactList"><div class="feed-empty">正在读取产物…</div></div>
+          </section>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <main class="shared-evidence" id="sharedEvidence" aria-labelledby="sharedEvidenceTitle" hidden>
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h1 class="panel-title" id="sharedEvidenceTitle" tabindex="-1">AppBox · 共享验收证据</h1>
+          <p class="panel-caption" id="sharedEvidenceSession"></p>
+        </div>
+        <button class="btn compact" id="sharedEvidenceLogout" type="button">退出</button>
+      </div>
+      <div class="artifact-list" id="sharedEvidenceArtifacts" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
+
+  <dialog class="modal" id="evidenceHistory" aria-labelledby="evidenceHistoryTitle">
+    <div class="modal-head">
+      <h2 class="modal-title" id="evidenceHistoryTitle">验收历史</h2>
+      <form method="dialog"><button class="quiet-icon" aria-label="关闭">×</button></form>
+    </div>
+    <form id="evidenceSearch">
+      <label class="field">
+        <span class="field-label">项目 ID</span>
+        <input class="text-input" name="project" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*">
+      </label>
+      <button class="btn compact" type="submit">查询</button>
+    </form>
+    <div id="evidenceRuns" class="artifact-list" aria-live="polite"></div>
+    <div id="evidenceDetail" class="artifact-list" aria-live="polite"></div>
+  </dialog>
+
+  <template id="evidenceShareTools">
+    <div class="evidence-share-tools">
+      <div class="modal-actions">
+        <button class="btn compact primary" type="button" data-evidence-share>生成证据分享链接</button>
+        <button class="btn compact danger" type="button" data-evidence-revoke>撤销此记录的所有分享</button>
+      </div>
+      <input class="text-input token-result" aria-label="证据分享链接" readonly hidden>
+      <div class="modal-actions" data-evidence-copy-row hidden>
+        <button class="btn compact" type="button" data-evidence-copy>复制链接</button>
+      </div>
+      <p class="panel-caption" role="status"></p>
+    </div>
+  </template>
+
+  <div class="modal-backdrop" id="shareModal" hidden>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+      <div class="modal-head">
+        <div><h2 class="modal-title" id="shareTitle">分享会话</h2><p class="modal-copy">链接在一小时内有效，可随时撤销。</p></div>
+        <button class="quiet-icon" type="button" data-action="share-close" aria-label="关闭">×</button>
+      </div>
+      <form id="shareForm">
+        <label class="field">
+          <span class="field-label">访问权限</span>
+          <select class="text-input" name="role">
+            <option value="viewer">只读查看</option>
+            <option value="controller">允许申请控制权</option>
+          </select>
+        </label>
+        <div class="modal-actions"><button class="btn" type="button" data-action="share-close">取消</button><button class="btn danger" type="button" data-action="revoke">撤销所有分享</button><button class="btn primary" type="submit">生成链接</button></div>
+      </form>
+      <div id="shareResult" hidden>
+        <div class="field-label" style="margin:2px 0 7px">分享链接</div>
+        <div class="token-result" id="shareToken"></div>
+        <div class="modal-actions"><button class="btn" type="button" data-action="share-close">关闭</button><button class="btn primary" type="button" data-action="share-copy">复制链接</button></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="gate-backdrop" id="loginGate" hidden>
+    <section class="gate-card" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+      <div class="gate-brand">
+        <div class="brand-mark"><svg viewBox="0 0 24 24" fill="none"><path d="M5 7.2 12 3l7 4.2v9.6L12 21l-7-4.2V7.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m8.1 9 3.9 2.3 3.9-2.3M12 11.3V16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <div><div class="brand-title">AppBox</div><div class="brand-sub">安全连接到远程工作台</div></div>
+      </div>
+      <h2 id="loginTitle">输入访问令牌</h2>
+      <p>令牌仅保存在此浏览器标签页的会话存储中。也可以通过带有 <code>#token=…</code> 的链接进入。</p>
+      <form id="loginForm">
+        <label class="field">
+          <span class="field-label">访问令牌</span>
+          <input class="text-input" type="password" name="token" required autocomplete="current-password" placeholder="粘贴访问令牌">
+        </label>
+        <div class="gate-error" id="loginError" role="status"></div>
+        <button class="btn primary form-submit" type="submit" id="loginSubmit">连接工作台</button>
+      </form>
+    </section>
+  </div>
+
+  <script>
+    const clientId = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2);
+    (function () {
+      "use strict";
+
+      var state = {
+        token: "",
+        role: "",
+        sessions: [],
+        artifacts: [],
+        selectedId: "",
+        frameEpoch: 0,
+        frameTimer: 0,
+        eventsTimer: 0,
+        sessionsTimer: 0,
+        artifactsTimer: 0,
+        frameAbort: null,
+        frameUrl: "",
+        frameTag: "",
+        inputConnection: null,
+        pointerStart: null,
+        touchQueue: Promise.resolve(),
+        busy: false
+      };
+
+      var roleNames = { owner: "所有者", operator: "项目管理员", viewer: "只读访客", controller: "控制者" };
+      var actionNames = {
+        start: "创建会话", takeover: "开启交互桌面", claim: "申请控制权",
+        release: "释放控制权", stop: "停止会话", record: "开始录制",
+        finish: "结束录制", click: "点击", type: "输入", key: "按键",
+        scroll: "滚动", drag: "拖动", snapshot: "截图", share: "分享"
+      };
+      var $ = function (selector) { return document.querySelector(selector); };
+      var appShell = $("#appShell");
+      var sessionList = $("#sessionList");
+      var screenViewport = $("#screenViewport");
+      var frameImage = $("#frameImage");
+      var screenEmpty = $("#screenEmpty");
+      var frameStatus = $("#frameStatus");
+      var frameStatusText = $("#frameStatusText");
+
+      function escapeHtml(value) {
+        return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
+          return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[ch];
+        });
+      }
+
+      function errorText(error) {
+        return error && error.message ? error.message : String(error || "请求失败");
+      }
+
+      function toast(message, kind) {
+        var item = document.createElement("div");
+        item.className = "toast" + (kind === "error" ? " error" : "");
+        item.innerHTML = '<span class="toast-mark"></span><span>' + escapeHtml(message) + '</span>';
+        $("#toastRegion").appendChild(item);
+        window.setTimeout(function () {
+          item.style.opacity = "0";
+          item.style.transform = "translateY(-4px)";
+          item.style.transition = "opacity .18s ease, transform .18s ease";
+          window.setTimeout(function () { item.remove(); }, 200);
+        }, 4200);
+      }
+
+      function selectedSession() {
+        return state.sessions.find(function (session) { return String(session.id) === String(state.selectedId); }) || null;
+      }
+
+      function canManage() {
+        return state.role === "owner";
+      }
+
+      function canRequestControl() {
+        return state.role === "owner" || state.role === "operator" || state.role === "controller";
+      }
+
+      function supportsControl(session) {
+        return !!session && session.mode === "desktop" && session.control_available !== false;
+      }
+
+      function holdsControl() {
+        var session = selectedSession();
+        return supportsControl(session) && !!session.control && canRequestControl();
+      }
+
+      function canInteract() {
+        return holdsControl() && state.inputConnection !== null && !state.busy &&
+          !document.hidden && navigator.onLine;
+      }
+
+      function apiUrl(path) {
+        return "/api/" + path.replace(/^\/+/, "");
+      }
+
+      async function requestJson(path, options) {
+        var token = state.token;
+        var method = (options && options.method) || "GET";
+        var headers = { "X-AppBox-Client": clientId, "Authorization": "Bearer " + token, "Accept": "application/json" };
+        var fetchOptions = { method: method, headers: headers, cache: "no-store" };
+        if (options && options.signal) fetchOptions.signal = options.signal;
+        if (options && options.body !== undefined) {
+          headers["Content-Type"] = "application/json";
+          fetchOptions.body = JSON.stringify(options.body);
+        }
+        var response = await fetch(apiUrl(path), fetchOptions);
+        var data = null;
+        try { data = await response.json(); } catch (_) {}
+        if (!response.ok) throw new Error(data && data.error ? data.error : "请求失败（HTTP " + response.status + "）");
+        return data;
+      }
+
+      async function requestBinary(path) {
+        var response = await fetch(apiUrl(path), {
+          method: "GET",
+          headers: { "X-AppBox-Client": clientId, "Authorization": "Bearer " + state.token },
+          cache: "no-store"
+        });
+        if (!response.ok) {
+          var data = null;
+          try { data = await response.json(); } catch (_) {}
+          throw new Error(data && data.error ? data.error : "下载失败（HTTP " + response.status + "）");
+        }
+        return response.blob();
+      }
+
+      async function getMe(token) {
+        state.token = token;
+        var result = await requestJson("me");
+        if (!result || !["owner", "viewer", "controller","operator"].includes(result.role)) {
+          throw new Error("服务返回了无效的访问角色");
+        }
+        state.role = result.role;
+        return result;
+      }
+
+      function showGate(message) {
+        $("#loginGate").hidden = false;
+        appShell.setAttribute("aria-hidden", "true");
+        $("#loginError").textContent = message || "";
+        $("#loginForm").elements.token.focus();
+      }
+
+      function closeGate() {
+        $("#loginGate").hidden = true;
+        appShell.removeAttribute("aria-hidden");
+      }
+
+      function logout() {
+        sessionStorage.removeItem("appbox_token");
+        state.token = "";
+        state.role = "";
+        $("#sharedEvidence").hidden = true;
+        $("#sharedEvidenceSession").textContent = "";
+        $("#sharedEvidenceArtifacts").replaceChildren();
+        $("#evidenceHistory").close();
+        $("#evidenceRuns").replaceChildren();
+        $("#evidenceDetail").replaceChildren();
+        $("#artifactList").textContent = "";
+        $("#eventList").textContent = "";
+        state.sessions = [];
+        state.artifacts = [];
+        state.selectedId = "";
+        stopFramePolling();
+        window.clearInterval(state.sessionsTimer);
+        window.clearInterval(state.artifactsTimer);
+        window.clearInterval(state.eventsTimer);
+        renderSessionList();
+        renderSelection();
+        showGate("");
+      }
+
+      function setFrameStatus(message, isError) {
+        frameStatusText.textContent = message;
+        frameStatus.classList.toggle("error", !!isError);
+      }
+
+      function setInputConnection(ready) {
+        if (ready === (state.inputConnection !== null)) return;
+        if (ready) {
+          state.inputConnection = new AbortController();
+        } else {
+          state.inputConnection.abort();
+          state.inputConnection = null;
+          state.pointerStart = null;
+        }
+        updateInputAvailability();
+      }
+
+      function revokeFrameUrl() {
+        if (state.frameUrl) {
+          URL.revokeObjectURL(state.frameUrl);
+          state.frameUrl = "";
+        }
+      }
+
+      function stopFramePolling() {
+        setInputConnection(false);
+        state.frameEpoch += 1;
+        window.clearTimeout(state.frameTimer);
+        if (state.frameAbort) state.frameAbort.abort();
+        state.frameAbort = null;
+        state.frameTag = "";
+        revokeFrameUrl();
+        frameImage.removeAttribute("src");
+        frameImage.hidden = true;
+      }
+
+      async function fetchFrame(sessionId, epoch) {
+        var aborter = new AbortController();
+        var timeout = window.setTimeout(function () { aborter.abort(); }, 5000);
+        state.frameAbort = aborter;
+        try {
+          var headers = { "X-AppBox-Client": clientId, "Authorization": "Bearer " + state.token };
+          if (state.frameTag) headers["If-None-Match"] = state.frameTag;
+          var response = await fetch(apiUrl(encodeURIComponent(sessionId) + "/frame"), {
+            method: "GET",
+            headers: headers,
+            cache: "no-store",
+            signal: aborter.signal
+          });
+          if (epoch !== state.frameEpoch || String(state.selectedId) !== String(sessionId)) return;
+          if (response.status === 304) {
+            if (frameImage.complete && frameImage.naturalWidth) {
+              frameImage.hidden = false;
+              screenEmpty.hidden = true;
+              setFrameStatus("实时画面", false);
+              setInputConnection(true);
+            }
+            return;
+          }
+          if (!response.ok) {
+            var data = null;
+            try { data = await response.json(); } catch (_) {}
+            throw new Error(data && data.error ? data.error : "无法获取画面（HTTP " + response.status + "）");
+          }
+          var blob = await response.blob();
+          if (epoch !== state.frameEpoch || String(state.selectedId) !== String(sessionId)) return;
+          var nextUrl = URL.createObjectURL(blob);
+          var previousUrl = state.frameUrl;
+          state.frameUrl = nextUrl;
+          state.frameTag = response.headers.get("ETag") || "";
+          frameImage.onload = function () {
+            if (state.frameUrl !== nextUrl) return;
+            frameImage.hidden = false;
+            screenEmpty.hidden = true;
+            $("#frameDimensions").textContent = frameImage.naturalWidth + " × " + frameImage.naturalHeight;
+            setFrameStatus("实时画面", false);
+            setInputConnection(true);
+          };
+          frameImage.onerror = function () {
+            if (state.frameUrl !== nextUrl) return;
+            state.frameTag = "";
+            revokeFrameUrl();
+            setInputConnection(false);
+            setFrameStatus("画面格式无法读取", true);
+          };
+          frameImage.src = nextUrl;
+          if (previousUrl) URL.revokeObjectURL(previousUrl);
+        } catch (error) {
+          if (epoch === state.frameEpoch && String(state.selectedId) === String(sessionId)) {
+            state.frameTag = "";
+            revokeFrameUrl();
+            frameImage.removeAttribute("src");
+            setInputConnection(false);
+            var message = aborter.signal.aborted ? "画面请求超时" : errorText(error);
+            setFrameStatus(message, true);
+            $("#screenEmptyTitle").textContent = "暂时无法显示画面";
+            $("#screenEmptyCopy").textContent = message;
+            screenEmpty.hidden = false;
+            frameImage.hidden = true;
+          }
+        } finally {
+          window.clearTimeout(timeout);
+          if (state.frameAbort === aborter) state.frameAbort = null;
+        }
+      }
+
+      function startFramePolling() {
+        stopFramePolling();
+        var session = selectedSession();
+        if (!session) {
+          screenEmpty.hidden = false;
+          $("#screenEmptyTitle").textContent = "等待选择会话";
+          $("#screenEmptyCopy").textContent = "选择一个会话，即可在这里查看远程会话画面。";
+          setFrameStatus("等待画面", false);
+          $("#frameDimensions").textContent = "画面未连接";
+          return;
+        }
+        var epoch = state.frameEpoch;
+        screenEmpty.hidden = false;
+        $("#screenEmptyTitle").textContent = "正在连接画面";
+        $("#screenEmptyCopy").textContent = "正在读取所选会话的远程画面…";
+        setFrameStatus("正在连接", false);
+        var tick = async function () {
+          if (epoch !== state.frameEpoch || String(state.selectedId) !== String(session.id)) return;
+          if (!document.hidden && navigator.onLine) await fetchFrame(session.id, epoch);
+          if (epoch === state.frameEpoch && String(state.selectedId) === String(session.id)) {
+            state.frameTimer = window.setTimeout(tick, holdsControl() ? 80 : 600);
+          }
+        };
+        tick();
+      }
+
+      window.addEventListener("offline", function () {
+        stopFramePolling();
+        screenEmpty.hidden = false;
+        $("#screenEmptyTitle").textContent = "网络已断开";
+        $("#screenEmptyCopy").textContent = "连接恢复后会重新读取画面。";
+        setFrameStatus("网络已断开，等待恢复", true);
+      });
+      async function reconnect() {
+        var epoch = state.frameEpoch;
+        var session = selectedSession();
+        if (session) {
+          session.control = false;
+          renderSelection();
+        }
+        setFrameStatus("正在恢复连接", false);
+        await refreshSessions();
+        if (epoch === state.frameEpoch && !document.hidden && navigator.onLine) {
+          startFramePolling();
+          refreshEvents();
+        }
+      }
+      window.addEventListener("online", reconnect);
+      document.addEventListener("visibilitychange", function () {
+        if (document.hidden) stopFramePolling();
+        else if (selectedSession() && navigator.onLine) reconnect();
+      });
+
+      function renderSessionList() {
+        $("#sessionCount").textContent = String(state.sessions.length);
+        $("#statSessions").textContent = String(state.sessions.length);
+        $("#statDesktops").textContent = String(state.sessions.filter(function (session) { return session.mode === "desktop"; }).length);
+        $("#statRecording").textContent = String(state.sessions.filter(function (session) { return !!session.recording; }).length);
+        if (!state.sessions.length) {
+          sessionList.innerHTML = '<div class="feed-empty" style="padding:8px 10px">暂无运行中的会话</div>';
+          return;
+        }
+        sessionList.innerHTML = state.sessions.map(function (session) {
+          var id = escapeHtml(session.id);
+          var project = escapeHtml(session.project || "未命名项目");
+          var runtime = escapeHtml(sessionRuntimeLabel(session));
+          var isDesktop = session.mode === "desktop";
+          var label = (isDesktop ? "交互桌面" : "无头会话") + (session.application ? " · 项目运行中" : "");
+          return '<button type="button" class="session-item' + (String(session.id) === String(state.selectedId) ? " selected" : "") + '" data-select="' + id + '">' +
+            '<span class="session-dot' + (isDesktop ? " desktop" : "") + '"></span>' +
+            '<span><span class="session-name">' + project + '</span><span class="session-detail">' + label + " · " + runtime + '</span></span></button>';
+        }).join("");
+      }
+
+      function sessionRuntimeLabel(session) {
+        if (session.runtime === "android") return "Android";
+        if (session.runtime === "native") return "原生 Linux 应用";
+        return session.profile || "临时 Profile";
+      }
+
+      function renderSelection() {
+        var session = selectedSession();
+        var actions = $("#sessionActions");
+        var badges = $("#selectedBadges");
+        if (!session) {
+          $("#selectedTitle").textContent = "选择一个会话";
+          $("#selectedMeta").textContent = state.sessions.length ? "从左侧会话列表打开远程画面" : "创建会话后，可在这里查看运行状态";
+          badges.innerHTML = '<span class="badge">尚未选择</span>';
+          actions.innerHTML = '<button class="btn compact" type="button" data-action="refresh">刷新</button>';
+          screenViewport.classList.remove("interactive");
+          updateInputAvailability();
+          return;
+        }
+
+        $("#selectedTitle").textContent = session.project || String(session.id);
+        var runtimeLabel = sessionRuntimeLabel(session);
+        $("#selectedMeta").textContent = "会话 " + String(session.id) + " · " + runtimeLabel;
+        var modeBadge = session.mode === "desktop" ? '<span class="badge green">交互桌面</span>' : '<span class="badge">无头会话</span>';
+        var controlBadge = supportsControl(session)
+          ? (session.occupied ? '<span class="badge orange"><span class="mini-dot"></span>控制权已占用</span>' : '<span class="badge green">可申请控制权</span>')
+          : "";
+        var recordingBadge = session.recording ? '<span class="badge red"><span class="mini-dot"></span>录制中</span>' : "";
+        if (session.recording_error) recordingBadge = '<span class="badge red">录制失败</span>';
+        var applicationBadge = session.application ? '<span class="badge green">项目运行中</span>' : "";
+        badges.innerHTML = modeBadge + applicationBadge + controlBadge + recordingBadge + (session.display ? '<span class="badge">显示器 ' + escapeHtml(session.display) + '</span>' : "");
+
+        var buttons = '<button class="btn compact" type="button" data-action="refresh">刷新</button>';
+        if (canManage() || state.role === "operator") {
+          if (session.mode !== "desktop" || session.runtime === "native" || session.runtime === "android") buttons += '<button class="btn soft" type="button" data-action="takeover">开启独立交互桌面</button>';
+          if (supportsControl(session)) buttons += session.control
+            ? '<button class="btn soft" type="button" data-action="release">释放控制权</button>'
+            : '<button class="btn primary" type="button" data-action="claim">申请控制权</button>';
+          buttons += session.recording
+            ? '<button class="btn compact" type="button" data-action="finish">结束录制</button>'
+            : '<button class="btn compact" type="button" data-action="record">录制</button>';
+          buttons += '<button class="btn compact" type="button" data-action="snapshot">截图</button>';
+          if (canManage()) buttons += '<button class="btn compact" type="button" data-action="share">分享</button>';
+          buttons += '<button class="btn danger compact" type="button" data-action="stop">停止</button>';
+        } else if (state.role === "controller" && supportsControl(session)) {
+          buttons += session.control
+            ? '<button class="btn soft" type="button" data-action="release">释放控制权</button>'
+            : '<button class="btn primary" type="button" data-action="claim">申请控制权</button>';
+        }
+        actions.innerHTML = buttons;
+        updateInputAvailability();
+      }
+
+      function updateInputAvailability() {
+        var enabled = canInteract();
+        screenViewport.classList.toggle("interactive", enabled);
+        $("#typeInput").disabled = !enabled;
+        $("#typeSubmit").disabled = !enabled;
+        document.querySelectorAll(".key-btn").forEach(function (button) { button.disabled = !enabled; });
+        if (enabled) {
+          $("#interactionHint").textContent = "点击或触摸画面即可操作，也可使用键盘输入。";
+          $("#controlFootnote").textContent = "已获得控制权。";
+        } else if (holdsControl()) {
+          $("#interactionHint").textContent = "等待实时画面恢复后即可继续操作。";
+          $("#controlFootnote").textContent = "画面暂不可操作。";
+        } else if (selectedSession() && selectedSession().mode !== "desktop") {
+          $("#interactionHint").textContent = "当前为无头会话，可按需开启独立交互桌面。";
+          $("#controlFootnote").textContent = "开启交互桌面后即可输入。";
+        } else if (state.role === "viewer") {
+          $("#interactionHint").textContent = "当前令牌为只读访问，可观看画面。";
+          $("#controlFootnote").textContent = "此令牌仅可查看画面。";
+        } else if (selectedSession() && !supportsControl(selectedSession())) {
+          $("#interactionHint").textContent = "当前会话仅支持查看画面。";
+          $("#controlFootnote").textContent = "可开启独立交互桌面进行操作。";
+        } else {
+          $("#interactionHint").textContent = "选择交互桌面并申请控制权后，可点击画面或使用键盘。";
+          $("#controlFootnote").textContent = "申请控制权后即可输入。";
+        }
+      }
+
+      function formatTime(value) {
+        if (!value) return "—";
+        var date = new Date(typeof value === "number" ? value * 1000 : value);
+        if (Number.isNaN(date.getTime())) return String(value);
+        return new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(date);
+      }
+
+      async function refreshEvents() {
+        var session = selectedSession();
+        if (!session) {
+          $("#eventList").innerHTML = '<div class="feed-empty">选择会话后显示事件。</div>';
+          return;
+        }
+        try {
+          var rows = await requestJson(encodeURIComponent(session.id) + "/events");
+          if (String(state.selectedId) !== String(session.id)) return;
+          if (!Array.isArray(rows) || rows.length === 0) {
+            $("#eventList").innerHTML = '<div class="feed-empty">暂无事件。</div>';
+            return;
+          }
+          $("#eventList").innerHTML = rows.slice(-6).reverse().map(function (event) {
+            return '<div class="feed-item"><span class="feed-mark"></span><span class="feed-text">' + escapeHtml(event.action || "事件") + '</span><span class="feed-time">' + escapeHtml(formatTime(event.time)) + '</span></div>';
+          }).join("");
+        } catch (error) {
+          $("#eventList").innerHTML = '<div class="feed-empty">' + escapeHtml(errorText(error)) + '</div>';
+        }
+      }
+
+      function formatSize(bytes) {
+        var size = Number(bytes);
+        if (!Number.isFinite(size) || size < 0) return "大小未知";
+        if (size < 1024) return size + " B";
+        if (size < 1024 * 1024) return (size / 1024).toFixed(1) + " KB";
+        return (size / (1024 * 1024)).toFixed(1) + " MB";
+      }
+
+      function renderArtifacts() {
+        $("#statArtifacts").textContent = String(state.artifacts.length);
+        if (!state.artifacts.length) {
+          $("#artifactList").innerHTML = '<div class="feed-empty">暂无可下载产物。</div>';
+          return;
+        }
+        $("#artifactList").innerHTML = state.artifacts.map(function (artifact) {
+          return '<div class="artifact-item"><div class="file-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M6.5 3.8h7l4 4v12.4H6.5a2 2 0 0 1-2-2V5.8a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M13.5 4v4h4M8 13h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></div><div class="artifact-info"><div class="artifact-name" title="' + escapeHtml(artifact.name) + '">' + escapeHtml(artifact.name) + '</div><div class="artifact-size">' + escapeHtml(formatSize(artifact.size)) + '</div></div><button class="quiet-icon artifact-download" type="button" data-download="' + escapeHtml(artifact.name) + '" title="下载 ' + escapeHtml(artifact.name) + '" aria-label="下载 ' + escapeHtml(artifact.name) + '"><svg viewBox="0 0 24 24" fill="none"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 18v2h14v-2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>';
+        }).join("");
+      }
+
+      async function refreshArtifacts() {
+        try {
+          var rows = await requestJson("artifacts");
+          state.artifacts = Array.isArray(rows) ? rows : [];
+          renderArtifacts();
+        } catch (error) {
+          $("#artifactList").innerHTML = '<div class="feed-empty">' + escapeHtml(errorText(error)) + '</div>';
+        }
+      }
+
+      async function refreshSessions() {
+        var token = state.token;
+        try {
+          var rows = await requestJson("sessions");
+          if (state.token !== token) return;
+          var hadControl = holdsControl();
+          refreshCapacity();
+          state.sessions = Array.isArray(rows) ? rows : [];
+          if (hadControl && !holdsControl()) setInputConnection(false);
+          if (!state.sessions.some(function (session) { return String(session.id) === String(state.selectedId); })) {
+            state.selectedId = state.sessions.length ? String(state.sessions[0].id) : "";
+            renderSelection();
+            startFramePolling();
+            refreshEvents();
+          } else {
+            renderSelection();
+          }
+          renderSessionList();
+        } catch (error) {
+          toast(errorText(error), "error");
+        }
+      }
+
+      $("#previewClean").onclick=async function(){
+        try {
+          const rows=await requestJson("clean");
+          const bytes=rows.reduce((sum,item)=>sum+item.bytes,0);
+          $("#cleanSummary").textContent=rows.length+" 项可回收，共 "+formatSize(bytes);
+          if (rows.length && confirm("按当前策略清理过期数据？执行时会重新核对占用。\n"+rows.slice(0,10).map(item=>item.name+" · "+formatSize(item.bytes)).join("\n"))) {
+            await requestJson("clean",{method:"POST",body:{}});
+            $("#cleanSummary").textContent="已按保留策略清理";
+            await Promise.all([refreshCapacity(),refreshArtifacts()]);
+          }
+        } catch(err) {toast(errorText(err),"error");}
+      };
+      async function refreshCapacity() {
+        if (!canManage()) return;
+        try {
+          const [stats, jobs] = await Promise.all([requestJson("storage"),requestJson("queue")]);
+          $("#capacity").textContent = "本机使用 " + formatSize(stats.bytes) + " / " + formatSize(stats.limit)
+            + " · 证据保护 " + formatSize(stats.protected_recordings || 0);
+          const pending = jobs.filter(job=>["queued","starting"].includes(job.status));
+          $("#jobs").innerHTML = pending.map(job=>'<div class="feed-item"><span class="feed-text">' + escapeHtml(job.project) + (job.status==="queued" ? " 等待中" : " 启动中") + '</span><button class="btn compact" data-cancel="'+escapeHtml(job.id)+'">取消</button></div>').join("");
+        } catch (err) { toast(errorText(err),"error"); }
+      }
+      $("#jobs").addEventListener("click",async function(event){
+        const id=event.target.dataset.cancel;
+        if (!id) return;
+        try {await requestJson("queue/"+encodeURIComponent(id)+"/cancel",{method:"POST",body:{}}); await refreshCapacity();}
+        catch(err){toast(errorText(err),"error");}
+      });
+      async function loadWorkspace(identity) {
+        if (identity.scope === "evidence") {
+          appShell.hidden = true;
+          $("#sharedEvidence").hidden = false;
+          $("#sharedEvidenceSession").textContent = identity.session || "";
+          closeGate();
+          $("#sharedEvidenceTitle").focus();
+          const list = $("#sharedEvidenceArtifacts");
+          const pending = document.createElement("p");
+          pending.textContent = "正在读取验收证据…";
+          list.replaceChildren(pending);
+          try {
+            const artifacts = await requestJson("artifacts");
+            if (pending.isConnected) renderEvidenceArtifacts(list, artifacts, "artifacts");
+          } catch (error) {
+            pending.textContent = errorText(error);
+          }
+          return;
+        }
+        appShell.hidden = false;
+        $("#newSessionPanel").hidden = !canManage();
+        $("#evidenceHistoryButton").hidden = !canManage();
+        $("#artifactPanel").hidden = false;
+        refreshCapacity();
+        closeGate();
+        $("#roleLabel").textContent = roleNames[state.role] || state.role;
+        $("#userAvatar").textContent = state.role === "owner" ? "主" : (state.role === "controller" ? "控" : "访");
+        renderSessionList();
+        renderSelection();
+        await Promise.all([refreshSessions(), refreshArtifacts()]);
+        refreshEvents();
+        startFramePolling();
+        window.clearInterval(state.sessionsTimer);
+        window.clearInterval(state.artifactsTimer);
+        window.clearInterval(state.eventsTimer);
+        state.sessionsTimer = window.setInterval(refreshSessions, 10000);
+        state.artifactsTimer = window.setInterval(refreshArtifacts, 25000);
+        state.eventsTimer = window.setInterval(refreshEvents, 12000);
+      }
+
+      async function postAction(action, body, signal) {
+        var session = selectedSession();
+        if (!session) throw new Error("请先选择会话");
+        var response = await requestJson(encodeURIComponent(session.id) + "/" + action, {
+          method: "POST",
+          body: body || {},
+          signal: signal
+        });
+        return response;
+      }
+
+      async function performAction(action) {
+        if (state.busy && action !== "refresh") return;
+        var session = selectedSession();
+        if (action === "evidence-history" && canManage()) {
+          const dialog = $("#evidenceHistory");
+          const form = $("#evidenceSearch");
+          if (session && !form.elements.project.value) form.elements.project.value = session.project;
+          dialog.showModal();
+          if (form.elements.project.value) form.requestSubmit();
+          return;
+        }
+        if (action === "refresh") {
+          await Promise.all([refreshSessions(), refreshArtifacts()]);
+          if (selectedSession()) refreshEvents();
+          return;
+        }
+        if (action === "events-refresh") {
+          await refreshEvents();
+          return;
+        }
+        if (action === "artifacts-refresh") {
+          await refreshArtifacts();
+          toast("产物列表已更新");
+          return;
+        }
+        if (!session) {
+          toast("请先选择会话", "error");
+          return;
+        }
+        if (action === "share") {
+          $("#shareForm").reset();
+          $("#shareForm").querySelector('option[value="controller"]').disabled = !supportsControl(session);
+          $("#shareForm").hidden = false;
+          $("#shareResult").hidden = true;
+          $("#shareModal").hidden = false;
+          return;
+        }
+        if (action === "revoke") {
+          try { await postAction("revoke",{}); $("#shareModal").hidden = true; toast("分享已撤销"); }
+          catch(err){toast(errorText(err),"error");}
+          return;
+        }
+        if (action === "share-close") {
+          $("#shareModal").hidden = true;
+          return;
+        }
+        if (action === "share-copy") {
+          try {
+            await navigator.clipboard.writeText($("#shareToken").textContent);
+            toast("链接已复制");
+          } catch (_) {
+            toast("无法访问剪贴板，请手动复制链接", "error");
+          }
+          return;
+        }
+
+        state.busy = true;
+        if (action === "release") setInputConnection(false);
+        renderSelection();
+        try {
+          if (action === "takeover") {
+            var result = await postAction("takeover", {});
+            await refreshSessions();
+            if (result && result.id != null) {
+              state.selectedId = String(result.id);
+              renderSessionList();
+              renderSelection();
+              startFramePolling();
+              refreshEvents();
+            }
+            toast("已开启新的交互桌面");
+            return;
+          }
+          if (action === "stop") {
+            await postAction("stop", {});
+            state.sessions = state.sessions.filter(function (item) { return String(item.id) !== String(session.id); });
+            state.selectedId = state.sessions.length ? String(state.sessions[0].id) : "";
+            renderSessionList();
+            renderSelection();
+            startFramePolling();
+            refreshEvents();
+            toast("会话已停止");
+            return;
+          }
+          await postAction(action, {});
+          if (action === "snapshot") {
+            toast("截图请求已提交");
+            await Promise.all([refreshEvents(), refreshArtifacts()]);
+          } else if (action === "claim") {
+            toast("已申请控制权");
+            await refreshEvents();
+          } else if (action === "release") {
+            toast("已释放控制权");
+            await refreshEvents();
+          } else if (action === "record") {
+            toast("录制已开始");
+          } else if (action === "finish") {
+            toast("录制已结束");
+            await refreshArtifacts();
+          }
+          await refreshSessions();
+          renderSelection();
+        } catch (error) {
+          toast(errorText(error), "error");
+        } finally {
+          state.busy = false;
+          renderSelection();
+        }
+      }
+
+      async function sendInput(action, body) {
+        if (!canInteract()) {
+          toast("请先在交互桌面申请控制权", "error");
+          return;
+        }
+        try {
+          await postAction(action, body, state.inputConnection.signal);
+        } catch (error) {
+          if (error.name !== "AbortError") toast(errorText(error), "error");
+        }
+      }
+
+      function screenGeometry() {
+        var rect = screenViewport.getBoundingClientRect();
+        var width = frameImage.naturalWidth;
+        var height = frameImage.naturalHeight;
+        if (!width || !height) return null;
+        var scale = Math.min(rect.width / width, rect.height / height);
+        var drawWidth = width * scale;
+        var drawHeight = height * scale;
+        return {
+          left: rect.left + (rect.width - drawWidth) / 2,
+          top: rect.top + (rect.height - drawHeight) / 2,
+          width: drawWidth,
+          height: drawHeight,
+          imageWidth: width,
+          imageHeight: height
+        };
+      }
+
+      function normalizedPoint(clientX, clientY) {
+        var geometry = screenGeometry();
+        if (!geometry || clientX < geometry.left || clientY < geometry.top ||
+            clientX > geometry.left + geometry.width || clientY > geometry.top + geometry.height) return null;
+        return {
+          x: Math.max(0, Math.min(1, (clientX - geometry.left) / geometry.width)),
+          y: Math.max(0, Math.min(1, (clientY - geometry.top) / geometry.height))
+        };
+      }
+
+      function sendKey(key) {
+        if (!canInteract()) return;
+        sendInput("key", { key: key });
+      }
+
+      function queueTouch(gesture, phase, point) {
+        if (phase === "touchMove") {
+          const alreadyQueued = gesture.pendingMove !== null;
+          gesture.pendingMove = point;
+          if (alreadyQueued) return;
+        }
+        state.touchQueue = state.touchQueue.then(async function () {
+          if (gesture.signal.aborted || state.token !== gesture.token ||
+              state.selectedId !== gesture.sessionId || !canInteract()) return;
+          if (phase === "touchMove") {
+            point = gesture.pendingMove;
+            gesture.pendingMove = null;
+          }
+          await requestJson(encodeURIComponent(gesture.sessionId) + "/touch", {
+            method: "POST", body: { x: point.x, y: point.y, phase: phase }, signal: gesture.signal
+          });
+        }).catch(function (error) {
+          if (!gesture.signal.aborted && state.token === gesture.token && state.selectedId === gesture.sessionId) {
+            toast(errorText(error), "error");
+          }
+        });
+      }
+
+      screenViewport.addEventListener("pointerdown", function (event) {
+        if (!canInteract() || state.pointerStart || !event.isPrimary) return;
+        var point = normalizedPoint(event.clientX, event.clientY);
+        if (!point) return;
+        screenViewport.focus({ preventScroll: true });
+        screenViewport.setPointerCapture(event.pointerId);
+        state.pointerStart = {
+          point: point,
+          x: event.clientX,
+          y: event.clientY,
+          sendTouch: event.pointerType === "touch" &&
+            selectedSession().runtime !== "native" && selectedSession().runtime !== "android",
+          pointerId: event.pointerId,
+          sessionId: state.selectedId,
+          token: state.token,
+          signal: state.inputConnection.signal,
+          pendingMove: null
+        };
+        if (state.pointerStart.sendTouch) {
+          queueTouch(state.pointerStart, "touchStart", point);
+        }
+        event.preventDefault();
+      });
+
+      screenViewport.addEventListener("pointermove", function (event) {
+        var start = state.pointerStart;
+        if (!start || start.pointerId !== event.pointerId || !start.sendTouch) return;
+        var point = normalizedPoint(event.clientX, event.clientY);
+        if (point) queueTouch(start, "touchMove", point);
+        event.preventDefault();
+      });
+
+      screenViewport.addEventListener("pointerup", function (event) {
+        var start = state.pointerStart;
+        if (!start || start.pointerId !== event.pointerId) return;
+        state.pointerStart = null;
+        var end = normalizedPoint(event.clientX, event.clientY);
+        if (start.sendTouch) {
+          queueTouch(start, end ? "touchEnd" : "touchCancel", end || start.point);
+          event.preventDefault();
+          return;
+        }
+        if (!end) return;
+        var dx = event.clientX - start.x;
+        var dyPixels = event.clientY - start.y;
+        var distance = Math.sqrt(dx * dx + dyPixels * dyPixels);
+        if (distance > 9) {
+          sendInput("drag", { x: start.point.x, y: start.point.y, toX: end.x, toY: end.y });
+        } else {
+          sendInput("click", { x: end.x, y: end.y });
+        }
+        event.preventDefault();
+      });
+
+      function cancelPointer(event) {
+        var start = state.pointerStart;
+        if (!start || start.pointerId !== event.pointerId) return;
+        if (start.sendTouch) {
+          queueTouch(start, "touchCancel", start.point);
+        }
+        state.pointerStart = null;
+      }
+      screenViewport.addEventListener("pointercancel", cancelPointer);
+      screenViewport.addEventListener("lostpointercapture", cancelPointer);
+      screenViewport.addEventListener("keydown", function (event) {
+        if (!canInteract() || event.target !== screenViewport || event.isComposing) return;
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        event.preventDefault();
+        sendKey(event.key);
+      });
+      screenViewport.addEventListener("wheel", function (event) {
+        if (!canInteract()) return;
+        var point = normalizedPoint(event.clientX, event.clientY);
+        var geometry = screenGeometry();
+        if (!point || !geometry) return;
+        event.preventDefault();
+        var dy = Math.round(event.deltaY * geometry.imageHeight / geometry.height);
+        sendInput("scroll", { x: point.x, y: point.y, dy: dy });
+      }, { passive: false });
+
+      $("#typeForm").addEventListener("submit", function (event) {
+        event.preventDefault();
+        var input = $("#typeInput");
+        if (!input.value || !canInteract()) return;
+        var text = input.value;
+        sendInput("type", { text: text }).then(function () {
+          input.value = "";
+          screenViewport.focus({ preventScroll: true });
+        });
+      });
+
+      var startForm = $("#startForm");
+      var androidConfigLoadedFor = "";
+      var androidAvailableAvds = [];
+      function updateStartRuntime() {
+        var runtime = startForm.elements.runtime.value;
+        var browser = runtime === "browser" || runtime === "desktop";
+        startForm.querySelectorAll("[data-browser-field]").forEach(function (field) {
+          field.hidden = !browser;
+          field.querySelector("input").disabled = !browser;
+        });
+        $("#enqueueField").hidden = runtime !== "browser";
+        startForm.elements.enqueue.disabled = runtime !== "browser";
+        $("#nativeConfigHint").hidden = runtime !== "native";
+        $("#androidConfigHint").hidden = runtime !== "android";
+        var androidPanel = $("#androidConfigPanel");
+        androidPanel.hidden = runtime !== "android";
+        androidPanel.querySelectorAll("input,select,button").forEach(function (control) {
+          control.disabled = runtime !== "android";
+        });
+        $("#saveAndroidConfig").disabled = runtime !== "android" ||
+          androidConfigLoadedFor !== startForm.elements.project.value.trim();
+      }
+      startForm.elements.runtime.addEventListener("change", updateStartRuntime);
+      updateStartRuntime();
+      startForm.elements.project.addEventListener("input", function () {
+        var project = startForm.elements.project.value.trim();
+        if (androidConfigLoadedFor && androidConfigLoadedFor !== project) {
+          androidConfigLoadedFor = "";
+          androidAvailableAvds = [];
+          $("#androidConfigStatus").textContent = "项目名称已变更，请重新读取配置。";
+        }
+        updateStartRuntime();
+      });
+      $("#loadAndroidConfig").addEventListener("click", async function () {
+        var project = startForm.elements.project.value.trim();
+        var status = $("#androidConfigStatus");
+        var avd = $("#androidAvd");
+        var button = $("#loadAndroidConfig");
+        if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u.test(project)) {
+          status.textContent = "请先输入有效的项目名称。";
+          return;
+        }
+        button.disabled = true;
+        status.textContent = "正在读取配置和 AVD…";
+        try {
+          var result = await requestJson("projects/" + encodeURIComponent(project) + "/android");
+          avd.replaceChildren(new Option("选择 AVD", ""));
+          androidAvailableAvds = Array.isArray(result.avds) ? result.avds : [];
+          androidAvailableAvds.forEach(function (name) { avd.add(new Option(name, name)); });
+          var config = result.config || {};
+          if (config.avd && !Array.from(avd.options).some(function (option) { return option.value === config.avd; })) {
+            avd.add(new Option(config.avd + "（当前不可用）", config.avd, true, true));
+            avd.options[avd.options.length - 1].disabled = true;
+          } else if (config.avd) {
+            avd.value = config.avd;
+          }
+          $("#androidApk").value = config.apk || "";
+          $("#androidPackage").value = config.package || "";
+          androidConfigLoadedFor = project;
+          status.textContent = (result.configured ? "已读取项目配置。" : "项目尚未配置。") +
+            (result.avds && result.avds.length ? " 可用 AVD：" + result.avds.join("、") : " 尚未发现可用 AVD。");
+          updateStartRuntime();
+        } catch (error) {
+          androidConfigLoadedFor = "";
+          status.textContent = errorText(error);
+          updateStartRuntime();
+        } finally {
+          button.disabled = startForm.elements.runtime.value !== "android";
+        }
+      });
+      $("#saveAndroidConfig").addEventListener("click", async function () {
+        var project = startForm.elements.project.value.trim();
+        var avd = $("#androidAvd").value;
+        var apk = $("#androidApk").value.trim();
+        var packageName = $("#androidPackage").value.trim();
+        var status = $("#androidConfigStatus");
+        var button = $("#saveAndroidConfig");
+        if (androidConfigLoadedFor !== project || !androidAvailableAvds.includes(avd) ||
+            !apk.startsWith("/") || !packageName) {
+          status.textContent = "请读取配置并填写有效的 AVD、绝对 APK 路径和包名。";
+          return;
+        }
+        button.disabled = true;
+        status.textContent = "正在保存 Android 配置…";
+        try {
+          await requestJson("projects/" + encodeURIComponent(project) + "/android", {
+            method: "PUT", body: { avd: avd, apk: apk, package: packageName }
+          });
+          status.textContent = "Android 配置已保存，可以启动体验会话。";
+        } catch (error) {
+          status.textContent = errorText(error);
+        } finally {
+          updateStartRuntime();
+        }
+      });
+      startForm.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        if (!canManage()) {
+          toast("当前令牌没有创建会话的权限", "error");
+          return;
+        }
+        var form = event.currentTarget;
+        var data = new FormData(form);
+        var submit = $("#startSubmit");
+        submit.disabled = true;
+        submit.textContent = "正在启动…";
+        try {
+          var runtime = data.get("runtime");
+          var queued = runtime === "browser" && data.has("enqueue");
+          var body = { project: String(data.get("project") || "").trim() };
+          if (runtime === "native" || runtime === "android") {
+            body.runtime = runtime;
+          } else {
+            body.target = String(data.get("target") || "").trim();
+            body.profile = String(data.get("profile") || "").trim();
+            if (runtime === "desktop") body.mode = "desktop";
+          }
+          var result = await requestJson(queued ? "queue":"start", {
+            method: "POST",
+            body: body
+          });
+          form.reset();
+          updateStartRuntime();
+          if (queued) { await refreshCapacity(); toast("已加入队列"); return; }
+          await refreshSessions();
+          if (result && result.id != null) {
+            state.selectedId = String(result.id);
+            renderSessionList();
+            renderSelection();
+            startFramePolling();
+            refreshEvents();
+          }
+          toast("会话已启动");
+        } catch (error) {
+          toast(errorText(error), "error");
+        } finally {
+          submit.disabled = false;
+          submit.textContent = "启动会话";
+        }
+      });
+
+      $("#shareForm").addEventListener("submit", async function (event) {
+        event.preventDefault();
+        var session = selectedSession();
+        if (!session) return;
+        var role = String(new FormData(event.currentTarget).get("role") || "viewer");
+        var submit = event.currentTarget.querySelector('button[type="submit"]');
+        submit.disabled = true;
+        try {
+          var result = await requestJson(encodeURIComponent(session.id) + "/share", {
+            method: "POST",
+            body: { role: role }
+          });
+          if (!result || !result.token) throw new Error("服务没有返回分享令牌");
+          $("#shareForm").hidden = true;
+          $("#shareToken").textContent = location.origin + "/#token=" + encodeURIComponent(result.token);
+          $("#shareResult").hidden = false;
+        } catch (error) {
+          toast(errorText(error), "error");
+        } finally {
+          submit.disabled = false;
+        }
+      });
+
+      document.addEventListener("click", function (event) {
+        var selectButton = event.target.closest("[data-select]");
+        if (selectButton) {
+          state.selectedId = selectButton.getAttribute("data-select") || "";
+          renderSessionList();
+          renderSelection();
+          startFramePolling();
+          refreshEvents();
+          return;
+        }
+        var downloadButton = event.target.closest("[data-download]");
+        if (downloadButton) {
+          downloadArtifact(downloadButton.getAttribute("data-download"));
+          return;
+        }
+        var keyButton = event.target.closest("[data-key]");
+        if (keyButton) {
+          sendKey(keyButton.getAttribute("data-key"));
+          screenViewport.focus({ preventScroll: true });
+          return;
+        }
+        var actionButton = event.target.closest("[data-action]");
+        if (actionButton) {
+          var action = actionButton.getAttribute("data-action");
+          if (action === "scroll-up" || action === "scroll-down") {
+            var center = { x: 0.5, y: 0.5, dy: action === "scroll-up" ? -480 : 480 };
+            sendInput("scroll", center);
+            screenViewport.focus({ preventScroll: true });
+          } else {
+            performAction(action);
+          }
+          return;
+        }
+        var navButton = event.target.closest("[data-scroll]");
+        if (navButton) {
+          var target = document.getElementById(navButton.getAttribute("data-scroll"));
+          if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+          document.querySelectorAll(".nav-link").forEach(function (button) { button.classList.toggle("active", button === navButton); });
+        }
+      });
+
+      $("#evidenceSearch").addEventListener("submit", async function (event) {
+        event.preventDefault();
+        const project = event.currentTarget.elements.project.value;
+        const path = "project-evidence/" + encodeURIComponent(project);
+        const runs = $("#evidenceRuns");
+        const detail = $("#evidenceDetail");
+        runs.replaceChildren();
+        detail.replaceChildren();
+        const pending = document.createElement("p");
+        pending.textContent = "正在读取验收历史…";
+        runs.appendChild(pending);
+        try {
+          const records = await requestJson(path);
+          if (!pending.isConnected) return;
+          if (!records.length) pending.textContent = "该项目暂无保留的验收记录。";
+          else pending.remove();
+          for (const record of records) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "btn compact";
+            const date = new Date(record.started * 1000).toLocaleString();
+            button.textContent = date + (record.pinned ? " · 长期保留" : "") + " · " + record.id;
+            button.addEventListener("click", () => showEvidence(path, record.id));
+            runs.appendChild(button);
+          }
+        } catch (error) {
+          pending.textContent = errorText(error);
+        }
+      });
+
+      async function showEvidence(projectPath, id) {
+        const path = projectPath + "/" + encodeURIComponent(id);
+        const detail = $("#evidenceDetail");
+        const pending = document.createElement("p");
+        pending.textContent = "正在读取验收证据…";
+        detail.replaceChildren(pending);
+        try {
+          const evidence = await requestJson(path);
+          if (!pending.isConnected) return;
+          const retention = document.createElement("button");
+          retention.type = "button";
+          retention.className = "btn compact";
+          retention.textContent = evidence.pinned ? "取消长期保留" : "长期保留证据";
+          retention.addEventListener("click", async () => {
+            retention.disabled = true;
+            try {
+              await requestJson(path + "/retention", { method: "PUT", body: { pinned: !evidence.pinned } });
+              await showEvidence(projectPath, id);
+            } catch (error) {
+              retention.disabled = false;
+              alert(errorText(error));
+            }
+          });
+          renderEvidenceArtifacts(detail, evidence.artifacts, path + "/artifacts");
+          detail.insertBefore(retention, detail.firstChild);
+          detail.appendChild(evidenceShareTools(id, evidence.artifacts.length > 0));
+        } catch (error) {
+          pending.textContent = errorText(error);
+        }
+      }
+
+      function renderEvidenceArtifacts(list, artifacts, path) {
+        list.replaceChildren();
+        if (!artifacts.length) {
+          list.textContent = "暂无保留的证据文件。";
+          return;
+        }
+        for (const artifact of artifacts) {
+          const row = document.createElement("div");
+          row.className = "artifact-item";
+          const info = document.createElement("div");
+          info.className = "artifact-info";
+          const name = document.createElement("div");
+          name.className = "artifact-name";
+          name.textContent = artifact.name;
+          name.title = artifact.name;
+          const size = document.createElement("div");
+          size.className = "artifact-size";
+          size.textContent = formatSize(artifact.size);
+          const status = document.createElement("p");
+          status.className = "panel-caption";
+          status.setAttribute("role", "status");
+          info.append(name, size, status);
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "btn compact";
+          button.textContent = artifact.name.endsWith(".mp4") ? "播放" : artifact.name.endsWith(".png") ? "预览" : "下载";
+          button.setAttribute("aria-label", button.textContent + " " + artifact.name);
+          button.addEventListener("click", async () => {
+            button.disabled = true;
+            status.textContent = "";
+            try {
+              await downloadArtifact(artifact.name, path + "/" + encodeURIComponent(artifact.name), error => {
+                status.textContent = errorText(error);
+              });
+            } finally {
+              button.disabled = false;
+            }
+          });
+          row.append(info, button);
+          list.appendChild(row);
+        }
+      }
+
+      function evidenceShareTools(id, hasArtifacts) {
+        const tools = $("#evidenceShareTools").content.firstElementChild.cloneNode(true);
+        const generate = tools.querySelector("[data-evidence-share]");
+        const revoke = tools.querySelector("[data-evidence-revoke]");
+        const copyRow = tools.querySelector("[data-evidence-copy-row]");
+        const copy = tools.querySelector("[data-evidence-copy]");
+        const link = tools.querySelector("input");
+        const status = tools.querySelector("[role=status]");
+        const path = encodeURIComponent(id);
+        generate.disabled = !hasArtifacts;
+        generate.addEventListener("click", async () => {
+          generate.disabled = revoke.disabled = true;
+          status.textContent = "";
+          try {
+            const result = await requestJson(path + "/share", { method: "POST", body: { scope: "evidence" } });
+            if (!result || !result.token) throw new Error("服务没有返回分享令牌");
+            link.value = location.origin + "/#token=" + encodeURIComponent(result.token);
+            link.hidden = copyRow.hidden = false;
+            status.textContent = "链接在一小时内有效。";
+          } catch (error) {
+            status.textContent = errorText(error);
+          } finally {
+            generate.disabled = revoke.disabled = false;
+          }
+        });
+        revoke.addEventListener("click", async () => {
+          generate.disabled = revoke.disabled = true;
+          status.textContent = "";
+          try {
+            await requestJson(path + "/revoke", { method: "POST", body: {} });
+            link.value = "";
+            link.hidden = copyRow.hidden = true;
+            status.textContent = "此记录的所有分享已撤销。";
+          } catch (error) {
+            status.textContent = errorText(error);
+          } finally {
+            generate.disabled = !hasArtifacts;
+            revoke.disabled = false;
+          }
+        });
+        copy.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(link.value);
+            status.textContent = "链接已复制。";
+          } catch (_) {
+            link.focus();
+            link.select();
+            status.textContent = "无法访问剪贴板，请手动复制链接。";
+          }
+        });
+        return tools;
+      }
+
+      async function downloadArtifact(name, path, onError = error => toast(errorText(error), "error")) {
+        if (!name) return;
+        const token = state.token;
+        try {
+          var blob = await requestBinary(path || "artifacts/" + encodeURIComponent(name));
+          if (state.token !== token) return;
+          var url = URL.createObjectURL(blob);
+          if (name.endsWith(".mp4") || name.endsWith(".png")) {
+            const dialog=document.createElement("dialog");
+            const media=document.createElement(name.endsWith(".mp4")?"video":"img");
+            media.src=url;
+            if (media instanceof HTMLVideoElement) {
+              media.controls = true;
+              media.playsInline = true;
+            } else {
+              media.alt = name;
+            }
+            media.style.cssText="max-width:85vw;max-height:70vh;display:block";
+            const download=document.createElement("a");
+            download.href=url;
+            download.download=name;
+            download.textContent="下载";
+            download.className="btn";
+            const close=document.createElement("button");
+            close.textContent="关闭";
+            close.className="btn primary";
+            close.onclick=()=>dialog.close();
+            dialog.append(media,download,close);
+            dialog.onclose = () => {
+              if (media instanceof HTMLVideoElement) media.pause();
+              media.removeAttribute("src");
+              if (media instanceof HTMLVideoElement) media.load();
+              URL.revokeObjectURL(url);
+              dialog.remove();
+            };
+            document.body.appendChild(dialog);
+            dialog.showModal();
+            return;
+          }
+          var anchor = document.createElement("a");
+          anchor.href = url;
+          anchor.download = name;
+          document.body.appendChild(anchor);
+          anchor.click();
+          anchor.remove();
+          window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        } catch (error) {
+          onError(error);
+        }
+      }
+
+      $("#loginForm").addEventListener("submit", async function (event) {
+        event.preventDefault();
+        var input = event.currentTarget.elements.token;
+        var token = input.value.trim();
+        if (!token) return;
+        var submit = $("#loginSubmit");
+        submit.disabled = true;
+        submit.textContent = "正在连接…";
+        $("#loginError").textContent = "";
+        try {
+          const identity = await getMe(token);
+          sessionStorage.setItem("appbox_token", token);
+          input.value = "";
+          await loadWorkspace(identity);
+        } catch (error) {
+          state.token = "";
+          state.role = "";
+          sessionStorage.removeItem("appbox_token");
+          $("#loginError").textContent = errorText(error);
+        } finally {
+          submit.disabled = false;
+          submit.textContent = "连接工作台";
+        }
+      });
+
+      $("#logoutButton").addEventListener("click", logout);
+      $("#sharedEvidenceLogout").addEventListener("click", logout);
+      window.addEventListener("hashchange", function () {
+        if (new URLSearchParams(window.location.hash.slice(1)).has("token")) {
+          window.location.reload();
+        }
+      });
+
+      async function initialize() {
+        var fragmentToken = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("token");
+        if (fragmentToken) {
+          sessionStorage.setItem("appbox_token", fragmentToken);
+          window.history.replaceState(null, "", window.location.pathname + window.location.search);
+        }
+        var token = fragmentToken || sessionStorage.getItem("appbox_token") || "";
+        if (!token) {
+          showGate("");
+          return;
+        }
+        try {
+          const identity = await getMe(token);
+          await loadWorkspace(identity);
+        } catch (error) {
+          state.token = "";
+          state.role = "";
+          sessionStorage.removeItem("appbox_token");
+          showGate(errorText(error));
+        }
+      }
+
+      initialize();
+    })();
+  </script>
+</body>
+</html>
+
