@@ -38,12 +38,26 @@ appbox start orders http://127.0.0.1:3000 chrome
 | 类别 | 交换范围 |
 | --- | --- |
 | 书签 | 选择文件夹或条目，预览标题与地址，排除含私密参数的链接。导出只包含勾选项 |
-| 偏好 | 已实现语言和主题导入。时区和字体属于后续支持范围 |
-| 扩展 | 规划中，尚未实现。目标是只接收扩展标识清单，显示来源与权限，经用户确认后从支持的来源重新安装 |
-| 下载文件 | 规划中，尚未实现。目标是独立文件交换区，按文件选择传入或下载，过期清理 |
+| 偏好 | 已实现语言、主题、时区和字体族/字号导入。字体名称必须为 1–128 个可打印字符，字号限制 8–72 px |
+| 扩展 | 已实现从本机解包目录复制扩展。每个 Profile 最多 8 个，单个扩展最多 2000 个文件、32 MiB，拒绝符号链接、特殊文件及 `.git`/`.svn` |
+| 下载文件 | 已实现按项目隔离的文件交换区。Agent 可上传、列出和下载，浏览器下载也写入同一目录。单文件 512 MiB，项目 2 GiB，全局 4 GiB，默认保留 24 小时 |
 | 登录和支付 | 不交换登录状态、密码、支付信息或完整浏览器目录。AppBox 内的登录有效期由网站决定 |
 
-当前版本已实现书签导入、书签导出以及语言和主题偏好导入。扩展与下载文件交换尚未实现。
+当前版本已实现书签导入导出、语言/主题/时区/字体偏好导入、解包扩展导入和项目文件交换区。导入仍只读取白名单字段，不读取历史记录、Cookie、密码和站点存储。
+
+扩展复制到 `<profile>/extensions/`，`profile.json` 只记录名称和相对目录。模板扩展在派生 Profile 时重新复制，不直接共享模板目录。浏览器启动时通过 `--load-extension` 加载这些目录。
+
+命令行加载解包扩展依赖 Chromium 的 `--load-extension`。品牌版 Google Chrome 137 及以后会忽略该开关。遇到这种组合时，会话信息返回 `warnings`，控制台在会话徽标中显示「兼容提示」。把 `APPBOX_CHROME` 指向 Chromium 或 Chrome for Testing 的可执行文件即可加载扩展，品牌 Chrome 仍可用于其他 Profile 设置。
+
+Profile JSON 导出只包含扩展的名称和相对目录，不包含扩展文件。跨 Profile 导入前，先在目标 Profile 对相同解包目录运行 `appbox profile import-extension`，再导入 JSON。缺少目标目录时导入会明确报错。
+
+```sh
+appbox profile import-extension personal orders chrome /path/to/unpacked-extension
+appbox exchange put orders ./report.pdf
+appbox exchange list orders
+appbox exchange get orders report.pdf ./downloads/report.pdf
+appbox exchange clear orders
+```
 
 不读取或挂载宿主机正在使用的浏览器目录。模板由允许的配置项生成，排除历史记录、站点数据和扩展私有数据。浏览器厂商、版本和操作系统之间逐项声明支持范围。
 

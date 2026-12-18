@@ -14,9 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "target/debug/appbox"
 owner = secrets.token_hex(24)
 
-def api(path, body=None, token=owner, status=200, headers=None, response_headers=False):
+def api(path, body=None, token=owner, status=200, headers=None, response_headers=False, method=None):
     data = json.dumps(body).encode() if body is not None else None
-    request = Request(url + "/api/" + path, data, headers={
+    request = Request(url + "/api/" + path, data, method=method, headers={
         "Authorization": "Bearer " + token, "Content-Type": "application/json", **(headers or {})})
     try:
         with urlopen(request, timeout=40) as response:
@@ -41,6 +41,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert "headless-automation" in api("me")["capabilities"]
         assert "viewport-presets" in api("me")["capabilities"]
         assert "session-presence" in api("me")["capabilities"]
+        assert "download-exchange" in api("me")["capabilities"]
         api("invalid/presence", status=400)
         stale = Path(temp) / "appbox" / "local-0000000000000000"
         stale.mkdir()
@@ -53,6 +54,27 @@ with tempfile.TemporaryDirectory() as temp:
                         "--profile", "saved"], env=env, check=True)
         assert api("projects/demo/acceptance")["configured"]
         assert not api("projects/missing/acceptance")["configured"]
+        payload = b"exchange\x00payload"
+        upload = Request(url + "/api/projects/demo/exchange/report%20one.bin", payload,
+                         method="PUT", headers={"Authorization": "Bearer " + owner,
+                                                "Content-Type": "application/octet-stream"})
+        with urlopen(upload, timeout=20) as response:
+            assert response.status == 200
+            assert json.load(response)["name"] == "report one.bin"
+        assert [item["name"] for item in api("projects/demo/exchange")["files"]] == ["report one.bin"]
+        assert api("projects/demo/exchange/report%20one.bin") == payload
+        assert api("projects/demo/storage")["exchange"] >= len(payload)
+        api("projects/demo/exchange/..%2Fsecret", status=400)
+        api("projects/demo/exchange/missing.bin", status=404)
+        assert api("projects/demo/exchange/report%20one.bin", method="DELETE") == {
+            "removed": "report one.bin"}
+        api("projects/demo/exchange/report%20one.bin", method="DELETE", status=404)
+        assert api("projects/demo/exchange")["files"] == []
+        with urlopen(upload, timeout=20) as response:
+            assert response.status == 200
+        assert api("projects/demo/exchange", method="DELETE") == {"project": "demo", "files": []}
+        assert api("projects/demo/exchange")["files"] == []
+        api("projects/demo/exchange", token="invalid", status=401)
         api("start", {"project": "demo", "mode": "invalid"}, status=400)
         direct = api("start", {"project": "demo", "mode": "desktop", "viewport": "laptop"})["id"]
         try:

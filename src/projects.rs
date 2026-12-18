@@ -3,12 +3,19 @@ use crate::runtime::validate_name;
 use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DEFAULT_LANGUAGE: &str = "en-US";
 const DEFAULT_THEME: &str = "system";
 const MAX_BOOKMARKS: usize = 1000;
+const MAX_EXTENSIONS: usize = 8;
+const MAX_FONTS_BYTES: usize = 64 * 1024;
+const MAX_EXTENSION_FILES: usize = 2000;
+const MAX_EXTENSION_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_EXTENSION_DEPTH: usize = 16;
+const MANIFEST_LIMIT: u64 = 64 * 1024;
 
 #[derive(Clone)]
 struct Bookmark {
@@ -17,10 +24,26 @@ struct Bookmark {
 }
 
 #[derive(Clone)]
+struct ProfileExtension {
+    name: String,
+    directory: String,
+}
+
+#[derive(Default)]
+pub(crate) struct BrowserProfile {
+    pub timezone: Option<String>,
+    pub extensions: Vec<PathBuf>,
+}
+
+#[derive(Clone)]
 struct ProfileSettings {
     language: String,
     theme: String,
     bookmarks: Vec<Bookmark>,
+    timezone: Option<String>,
+    fonts: Option<Value>,
+    font_sizes: Option<Value>,
+    extensions: Vec<ProfileExtension>,
 }
 
 struct ProjectConfig {
@@ -56,7 +79,7 @@ pub fn run(args: &[String]) -> Result<()> {
 }
 
 fn usage() -> &'static str {
-    "usage: appbox project list [--templates] | project save NAME TARGET [--template] [--profile NAME] [--run-dir PATH --run-json JSON_ARGV] | project save-native NAME --run-dir PATH --run-json JSON_ARGV | project start-native NAME [--viewport PRESET] | project save-android NAME --avd AVD --apk PATH --package PACKAGE | project start-android NAME | project detect TARGET | project start NAME [--template] [--profile NAME | --profile-template NAME] [--mode headless|desktop] | profile create personal PROJECT NAME [--template NAME] | profile create template NAME | profile import personal PROJECT NAME INPUT | profile import-bookmarks personal PROJECT NAME CHROME_BOOKMARKS | profile import-preferences personal PROJECT NAME CHROME_PREFERENCES | profile import template NAME INPUT | profile export personal PROJECT NAME OUTPUT | profile export template NAME OUTPUT"
+    "usage: appbox project list [--templates] | project save NAME TARGET [--template] [--profile NAME] [--run-dir PATH --run-json JSON_ARGV] | project save-native NAME --run-dir PATH --run-json JSON_ARGV | project start-native NAME [--viewport PRESET] | project save-android NAME --avd AVD --apk PATH --package PACKAGE | project start-android NAME | project detect TARGET | project start NAME [--template] [--profile NAME | --profile-template NAME] [--mode headless|desktop] | profile create personal PROJECT NAME [--template NAME] | profile create template NAME | profile import personal PROJECT NAME INPUT | profile import-bookmarks personal PROJECT NAME CHROME_BOOKMARKS | profile import-preferences personal PROJECT NAME CHROME_PREFERENCES | profile import template NAME INPUT | profile import-extension personal PROJECT NAME DIR | profile export personal PROJECT NAME OUTPUT | profile export template NAME OUTPUT"
 }
 
 fn run_project(args: &[String]) -> Result<()> {
@@ -490,6 +513,7 @@ fn run_profile(args: &[String]) -> Result<()> {
         Some("import") => profile_import(&args[1..]),
         Some("import-bookmarks") => profile_import_bookmarks(&args[1..]),
         Some("import-preferences") => profile_import_preferences(&args[1..]),
+        Some("import-extension") => profile_import_extension(&args[1..]),
         Some("export") => profile_export(&args[1..]),
         _ => Err(usage().into()),
     }
@@ -554,6 +578,16 @@ fn profile_import(args: &[String]) -> Result<()> {
     let destination = profile_settings_path(&scope)?;
     if !destination.is_file() {
         return Err("profile does not exist; create it before importing".into());
+    }
+    let profile_dir = destination.parent().ok_or("invalid profile path")?;
+    for extension in &settings.extensions {
+        if !profile_dir.join(&extension.directory).is_dir() {
+            return Err(format!(
+                "imported profile references extension {} but its files are not present in the target profile; run appbox profile import-extension for the target profile first",
+                extension.name
+            )
+            .into());
+        }
     }
     let _lock = lock_profile_settings(&destination)?;
     write_profile_settings(&destination, &settings)
@@ -630,10 +664,47 @@ fn profile_import_preferences(args: &[String]) -> Result<()> {
             2 => Some("dark"),
             _ => None,
         });
-    if language.is_none() && theme.is_none() {
-        return Err(
-            "Chrome Preferences file contains no supported language or color scheme".into(),
-        );
+    let mut fonts = serde_json::Map::new();
+    for kind in [
+        "standard",
+        "serif",
+        "sansserif",
+        "fixed",
+        "math",
+        "fantasy",
+        "cursive",
+    ] {
+        let value = &preferences["webkit"]["webprefs"]["fonts"][kind];
+        if let Some(family) = value
+            .get("Zyyy")
+            .and_then(Value::as_str)
+            .or_else(|| value.as_str())
+            .filter(|family| {
+                !family.trim().is_empty()
+                    && family.len() <= 128
+                    && !family.chars().any(char::is_control)
+            })
+        {
+            fonts.insert(kind.to_owned(), json!(family));
+        }
+    }
+    let fonts = (!fonts.is_empty()).then_some(Value::Object(fonts));
+    let mut font_sizes = serde_json::Map::new();
+    for kind in [
+        "default_font_size",
+        "default_fixed_font_size",
+        "minimum_font_size",
+    ] {
+        if let Some(size) = preferences["webkit"]["webprefs"][kind]
+            .as_u64()
+            .filter(|size| (8..=72).contains(size))
+        {
+            font_sizes.insert(kind.to_owned(), json!(size));
+        }
+    }
+    let font_sizes = (!font_sizes.is_empty()).then_some(Value::Object(font_sizes));
+    if language.is_none() && theme.is_none() && fonts.is_none() && font_sizes.is_none() {
+        return Err("Chrome Preferences file contains no supported settings".into());
     }
     let _lock = lock_profile_settings(&destination)?;
     let mut settings = read_profile_settings(&destination)?;
@@ -643,7 +714,250 @@ fn profile_import_preferences(args: &[String]) -> Result<()> {
     if let Some(theme) = theme {
         settings.theme = theme.to_owned();
     }
+    if fonts.is_some() {
+        settings.fonts = fonts;
+    }
+    if font_sizes.is_some() {
+        settings.font_sizes = font_sizes;
+    }
     write_profile_settings(&destination, &settings)
+}
+
+fn profile_import_extension(args: &[String]) -> Result<()> {
+    let [kind, project, profile, input] = args else {
+        return Err(usage().into());
+    };
+    if kind != "personal" {
+        return Err("extension import only supports personal profiles".into());
+    }
+    validate_name("project", project).map_err(other_error)?;
+    validate_name("profile", profile).map_err(other_error)?;
+    let profile_dir = personal_profile_dir(project, profile)?;
+    let destination = profile_dir.join("profile.json");
+    if !destination.is_file() {
+        return Err("profile does not exist; create it before importing an extension".into());
+    }
+    let source = fs::canonicalize(input)
+        .map_err(|error| format!("cannot access extension directory {input}: {error}"))?;
+    if !source.is_dir() || source.to_str().is_none() {
+        return Err("extension source must be a regular directory with a UTF-8 path".into());
+    }
+    let (name, manifest_bytes) = read_extension_manifest(&source)?;
+    let digest = format!("{:012x}", fnv1a(&manifest_bytes));
+    let slug = extension_slug(&name);
+    let relative = format!("extensions/{slug}-{digest}");
+    let target = profile_dir.join(&relative);
+
+    let _lock = lock_profile_settings(&destination)?;
+    let mut settings = read_profile_settings(&destination)?;
+    if settings.extensions.iter().all(|item| item.name != name)
+        && settings.extensions.len() >= MAX_EXTENSIONS
+    {
+        return Err(format!("a profile may import at most {MAX_EXTENSIONS} extensions").into());
+    }
+
+    let staging = profile_dir.join(format!(
+        "extensions/.{slug}-{digest}.{}.tmp",
+        std::process::id()
+    ));
+    if staging.exists() {
+        fs::remove_dir_all(&staging)?;
+    }
+    fs::create_dir_all(staging.parent().ok_or("invalid extension target")?)?;
+    copy_extension_tree(&source, &staging)?;
+    if target.exists() {
+        fs::remove_dir_all(&target)?;
+    }
+    fs::rename(&staging, &target)?;
+
+    let previous = settings
+        .extensions
+        .iter()
+        .position(|item| item.name == name)
+        .map(|index| settings.extensions.remove(index).directory);
+    settings.extensions.push(ProfileExtension {
+        name,
+        directory: relative,
+    });
+    settings
+        .extensions
+        .sort_by(|left, right| left.name.cmp(&right.name));
+    if let Err(error) = write_profile_settings(&destination, &settings) {
+        let _ = fs::remove_dir_all(&target);
+        return Err(error);
+    }
+    if let Some(previous) = previous
+        && previous
+            != target
+                .strip_prefix(&profile_dir)
+                .ok()
+                .and_then(Path::to_str)
+                .unwrap_or_default()
+    {
+        remove_extension_dir(&profile_dir, &previous);
+    }
+    Ok(())
+}
+
+fn read_extension_manifest(source: &Path) -> Result<(String, Vec<u8>)> {
+    let path = source.join("manifest.json");
+    let metadata = fs::symlink_metadata(&path)
+        .map_err(|error| format!("extension manifest.json is unreadable: {error}"))?;
+    if !metadata.file_type().is_file() || metadata.len() > MANIFEST_LIMIT {
+        return Err("extension manifest.json must be a regular file under 64 KiB".into());
+    }
+    let bytes = fs::read(&path)?;
+    let manifest: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("invalid extension manifest.json: {error}"))?;
+    let object = manifest
+        .as_object()
+        .ok_or("extension manifest.json must be an object")?;
+    let manifest_version = object
+        .get("manifest_version")
+        .and_then(Value::as_u64)
+        .ok_or("extension manifest is missing manifest_version")?;
+    if !matches!(manifest_version, 2 | 3) {
+        return Err("extension manifest_version must be 2 or 3".into());
+    }
+    let name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or("extension manifest is missing name")?;
+    if name.trim().is_empty() || name.len() > 128 {
+        return Err("extension manifest name must be 1-128 characters".into());
+    }
+    let version = object
+        .get("version")
+        .and_then(Value::as_str)
+        .ok_or("extension manifest is missing version")?;
+    if version.is_empty()
+        || version.len() > 64
+        || !version
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        return Err("extension manifest version must be a short version string".into());
+    }
+    let display = if name.starts_with("__MSG_") {
+        object
+            .get("short_name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| source.file_name().and_then(|name| name.to_str()))
+            .unwrap_or("extension")
+    } else {
+        name
+    };
+    Ok((display.trim().chars().take(64).collect(), bytes))
+}
+
+fn extension_slug(name: &str) -> String {
+    let mut slug = String::new();
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() {
+            slug.push(byte.to_ascii_lowercase() as char);
+        } else if !slug.ends_with('-') && !slug.is_empty() {
+            slug.push('-');
+        }
+        if slug.len() >= 32 {
+            break;
+        }
+    }
+    let slug = slug.trim_matches('-');
+    if slug.is_empty() {
+        "extension".to_owned()
+    } else {
+        slug.to_owned()
+    }
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+    hash
+}
+
+fn copy_extension_tree(source: &Path, target: &Path) -> Result<()> {
+    let mut files = 0_usize;
+    let mut bytes = 0_u64;
+    fs::create_dir(target)?;
+    copy_extension_directory(source, target, 0, &mut files, &mut bytes)
+}
+
+fn copy_extension_directory(
+    source: &Path,
+    target: &Path,
+    depth: usize,
+    files: &mut usize,
+    bytes: &mut u64,
+) -> Result<()> {
+    if depth > MAX_EXTENSION_DEPTH {
+        return Err("extension directory nesting is too deep".into());
+    }
+    let mut entries = fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let kind = entry.file_type()?;
+        let name = entry.file_name();
+        if name == ".git" || name == ".svn" {
+            continue;
+        }
+        let destination = target.join(&name);
+        if kind.is_dir() {
+            fs::create_dir(&destination)?;
+            copy_extension_directory(&entry.path(), &destination, depth + 1, files, bytes)?;
+        } else if kind.is_file() {
+            *files += 1;
+            if *files > MAX_EXTENSION_FILES {
+                return Err(format!("extension has more than {MAX_EXTENSION_FILES} files").into());
+            }
+            let size = entry.metadata()?.len();
+            *bytes = bytes.saturating_add(size);
+            if *bytes > MAX_EXTENSION_BYTES {
+                return Err(format!(
+                    "extension is larger than {} MiB",
+                    MAX_EXTENSION_BYTES / (1024 * 1024)
+                )
+                .into());
+            }
+            let mut input = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(entry.path())?;
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&destination)?;
+            std::io::copy(&mut input, &mut output)?;
+            output.sync_all()?;
+        } else {
+            return Err(format!(
+                "extension contains an unsupported file type: {}",
+                entry.path().display()
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn remove_extension_dir(profile_dir: &Path, relative: &str) {
+    if !is_extension_directory(relative) {
+        return;
+    }
+    let root = profile_dir.join("extensions");
+    let path = profile_dir.join(relative);
+    if path
+        .parent()
+        .and_then(|parent| parent.canonicalize().ok())
+        .is_some_and(|parent| parent.starts_with(&root))
+    {
+        let _ = fs::remove_dir_all(path);
+    }
 }
 
 fn lock_profile_settings(settings_path: &Path) -> Result<File> {
@@ -761,6 +1075,10 @@ impl Default for ProfileSettings {
             language: DEFAULT_LANGUAGE.to_owned(),
             theme: DEFAULT_THEME.to_owned(),
             bookmarks: Vec::new(),
+            timezone: None,
+            fonts: None,
+            font_sizes: None,
+            extensions: Vec::new(),
         }
     }
 }
@@ -777,7 +1095,10 @@ fn profile_settings_from_value(value: &Value) -> std::result::Result<ProfileSett
         .as_object()
         .ok_or_else(|| "profile JSON must be an object".to_string())?;
     for key in object.keys() {
-        if !matches!(key.as_str(), "language" | "theme" | "bookmarks") {
+        if !matches!(
+            key.as_str(),
+            "language" | "theme" | "bookmarks" | "timezone" | "fonts" | "font_sizes" | "extensions"
+        ) {
             return Err(format!("unsupported profile field: {key}"));
         }
     }
@@ -848,11 +1169,154 @@ fn profile_settings_from_value(value: &Value) -> std::result::Result<ProfileSett
         })
         .collect::<std::result::Result<Vec<_>, String>>()?;
 
+    let timezone = match object.get("timezone") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => {
+            validate_timezone(value)?;
+            Some(value.clone())
+        }
+        Some(_) => return Err("timezone must be a string".to_string()),
+    };
+
+    let fonts = match object.get("fonts") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(validate_fonts(value)?),
+    };
+
+    let font_sizes = match object.get("font_sizes") {
+        None | Some(Value::Null) => None,
+        Some(value) if value.is_object() => {
+            for (key, item) in value.as_object().unwrap() {
+                if !matches!(
+                    key.as_str(),
+                    "default_font_size" | "default_fixed_font_size" | "minimum_font_size"
+                ) {
+                    return Err(format!("unsupported font size: {key}"));
+                }
+                let size = item
+                    .as_u64()
+                    .ok_or_else(|| format!("font size {key} must be an integer"))?;
+                if !(8..=72).contains(&size) {
+                    return Err(format!("font size {key} must be between 8 and 72"));
+                }
+            }
+            Some(value.clone())
+        }
+        Some(_) => return Err("font_sizes must be an object".to_string()),
+    };
+
+    let entries = object
+        .get("extensions")
+        .map(|value| {
+            value
+                .as_array()
+                .ok_or_else(|| "extensions must be an array".to_string())
+        })
+        .transpose()?
+        .cloned()
+        .unwrap_or_default();
+    if entries.len() > MAX_EXTENSIONS {
+        return Err(format!(
+            "extensions may contain at most {MAX_EXTENSIONS} entries"
+        ));
+    }
+    let extensions = entries
+        .iter()
+        .map(|entry| {
+            let object = entry
+                .as_object()
+                .ok_or_else(|| "each extension must be an object".to_string())?;
+            if object
+                .keys()
+                .any(|key| !matches!(key.as_str(), "name" | "directory"))
+            {
+                return Err("extensions may contain only name and directory fields".to_string());
+            }
+            let name = object
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "extension name must be a string".to_string())?;
+            if name.trim().is_empty() || name.len() > 64 {
+                return Err("extension name must be 1-64 characters".to_string());
+            }
+            let directory = object
+                .get("directory")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "extension directory must be a string".to_string())?;
+            if !is_extension_directory(directory) {
+                return Err(
+                    "extension directory must be a relative path under extensions/".to_string(),
+                );
+            }
+            Ok(ProfileExtension {
+                name: name.to_owned(),
+                directory: directory.to_owned(),
+            })
+        })
+        .collect::<std::result::Result<Vec<_>, String>>()?;
+
     Ok(ProfileSettings {
         language,
         theme,
         bookmarks,
+        timezone,
+        fonts,
+        font_sizes,
+        extensions,
     })
+}
+
+fn validate_fonts(value: &Value) -> std::result::Result<Value, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "fonts must be an object".to_string())?;
+    let bytes = serde_json::to_vec(value).map_err(|error| error.to_string())?;
+    if bytes.len() > MAX_FONTS_BYTES {
+        return Err(format!("fonts must be at most {MAX_FONTS_BYTES} bytes"));
+    }
+    for (kind, family) in object {
+        if !matches!(
+            kind.as_str(),
+            "standard" | "serif" | "sansserif" | "fixed" | "math" | "fantasy" | "cursive"
+        ) {
+            return Err(format!("unsupported font family kind: {kind}"));
+        }
+        let family = family
+            .as_str()
+            .ok_or_else(|| format!("font family {kind} must be a string"))?;
+        if family.trim().is_empty() || family.len() > 128 || family.chars().any(char::is_control) {
+            return Err(format!(
+                "font family {kind} must be 1-128 printable characters"
+            ));
+        }
+    }
+    Ok(value.clone())
+}
+
+fn is_timezone(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_' | b'-' | b'+'))
+}
+
+fn validate_timezone(value: &str) -> std::result::Result<(), String> {
+    if is_timezone(value) {
+        Ok(())
+    } else {
+        Err("timezone must be a 1-64 character IANA-style name".to_string())
+    }
+}
+
+fn is_extension_directory(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.starts_with("extensions/")
+        && Path::new(value).is_relative()
+        && Path::new(value)
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
 }
 
 fn is_language_tag(language: &str) -> bool {
@@ -885,14 +1349,36 @@ fn write_profile_settings(path: &Path, settings: &ProfileSettings) -> Result<()>
 }
 
 fn settings_json(settings: &ProfileSettings) -> Value {
-    json!({
+    let mut value = json!({
         "language": settings.language,
         "theme": settings.theme,
         "bookmarks": settings.bookmarks.iter().map(|bookmark| json!({
             "name": bookmark.name,
             "url": bookmark.url
         })).collect::<Vec<_>>()
-    })
+    });
+    if let Some(timezone) = &settings.timezone {
+        value["timezone"] = json!(timezone);
+    }
+    if let Some(fonts) = &settings.fonts {
+        value["fonts"] = fonts.clone();
+    }
+    if let Some(font_sizes) = &settings.font_sizes {
+        value["font_sizes"] = font_sizes.clone();
+    }
+    if !settings.extensions.is_empty() {
+        value["extensions"] = json!(
+            settings
+                .extensions
+                .iter()
+                .map(|extension| json!({
+                    "name": extension.name,
+                    "directory": extension.directory
+                }))
+                .collect::<Vec<_>>()
+        );
+    }
+    value
 }
 
 fn write_project_config(config: &ProjectConfig, template: bool) -> Result<()> {
@@ -1110,22 +1596,60 @@ fn write_json_atomic(path: &Path, value: &Value) -> Result<()> {
 }
 
 /// Apply the imported allowlisted settings to the Chrome user-data profile.
-pub fn prepare(profile_dir: &Path) -> Result<()> {
+pub fn prepare(profile_dir: &Path) -> Result<BrowserProfile> {
     let settings_path = profile_dir.join("profile.json");
     if !settings_path.exists() {
-        return Ok(());
+        return Ok(BrowserProfile::default());
     }
     apply_profile_settings(profile_dir, &read_profile_settings(&settings_path)?)
 }
 
-pub(crate) fn prepare_template(profile_dir: &Path, name: &str) -> Result<()> {
-    let path = template_profile_dir(name)?.join("profile.json");
-    let settings = read_profile_settings(&path)
+pub(crate) fn prepare_template(profile_dir: &Path, name: &str) -> Result<BrowserProfile> {
+    let template = template_profile_dir(name)?;
+    let mut settings = read_profile_settings(&template.join("profile.json"))
         .map_err(|error| format!("could not load profile template {name}: {error}"))?;
+    for (index, extension) in settings.extensions.iter_mut().enumerate() {
+        let target = format!(
+            "extensions/{}-{index}",
+            extension
+                .directory
+                .rsplit('/')
+                .next()
+                .unwrap_or("extension")
+        );
+        copy_extension_into_profile(&template, profile_dir, &extension.directory, &target)?;
+        extension.directory = target;
+    }
     apply_profile_settings(profile_dir, &settings)
 }
 
-fn apply_profile_settings(profile_dir: &Path, settings: &ProfileSettings) -> Result<()> {
+fn copy_extension_into_profile(
+    source_root: &Path,
+    target_root: &Path,
+    source_relative: &str,
+    target_relative: &str,
+) -> Result<()> {
+    if !is_extension_directory(source_relative) || !is_extension_directory(target_relative) {
+        return Err("invalid extension directory".into());
+    }
+    let source = source_root.join(source_relative);
+    let metadata = fs::symlink_metadata(&source)
+        .map_err(|error| format!("profile template extension is missing: {error}"))?;
+    if !metadata.file_type().is_dir() {
+        return Err("profile template extension must be a regular directory".into());
+    }
+    let target = target_root.join(target_relative);
+    if target.exists() {
+        fs::remove_dir_all(&target)?;
+    }
+    fs::create_dir_all(target.parent().ok_or("invalid extension target")?)?;
+    copy_extension_tree(&source, &target)
+}
+
+fn apply_profile_settings(
+    profile_dir: &Path,
+    settings: &ProfileSettings,
+) -> Result<BrowserProfile> {
     let chrome_profile = profile_dir.join("browser").join("Default");
     fs::create_dir_all(&chrome_profile)?;
 
@@ -1160,6 +1684,24 @@ fn apply_profile_settings(profile_dir: &Path, settings: &ProfileSettings) -> Res
         &["browser", "theme", "color_scheme2"],
         json!(scheme),
     );
+    if let Some(fonts) = settings.fonts.as_ref().and_then(Value::as_object) {
+        for (kind, family) in fonts {
+            set_json_path(
+                &mut preferences,
+                &["webkit", "webprefs", "fonts", kind, "Zyyy"],
+                family.clone(),
+            );
+        }
+    }
+    if let Some(font_sizes) = settings.font_sizes.as_ref().and_then(Value::as_object) {
+        for (kind, size) in font_sizes {
+            set_json_path(
+                &mut preferences,
+                &["webkit", "webprefs", kind],
+                size.clone(),
+            );
+        }
+    }
     write_json_atomic(&preferences_path, &preferences)?;
 
     let path = chrome_profile.join("Bookmarks");
@@ -1184,7 +1726,26 @@ fn apply_profile_settings(profile_dir: &Path, settings: &ProfileSettings) -> Res
         }
         write_json_atomic(&path, &saved)?;
     }
-    Ok(())
+
+    let mut extensions = Vec::new();
+    if !settings.extensions.is_empty() {
+        let extensions_root = fs::canonicalize(profile_dir.join("extensions"))
+            .map_err(|error| format!("profile extensions directory is missing: {error}"))?;
+        for extension in &settings.extensions {
+            let path = profile_dir.join(&extension.directory);
+            let metadata = fs::symlink_metadata(&path)
+                .map_err(|error| format!("extension {} is missing: {error}", extension.name))?;
+            if !metadata.file_type().is_dir() || !path.canonicalize()?.starts_with(&extensions_root)
+            {
+                return Err(format!("extension {} is not a safe directory", extension.name).into());
+            }
+            extensions.push(path);
+        }
+    }
+    Ok(BrowserProfile {
+        timezone: settings.timezone.clone(),
+        extensions,
+    })
 }
 
 fn set_json_path(value: &mut Value, path: &[&str], replacement: Value) {
@@ -1332,6 +1893,68 @@ mod tests {
             Ok(())
         })();
         fs::remove_dir_all(root)?;
+        result
+    }
+
+    #[test]
+    fn profile_settings_validate_fonts_timezone_and_extensions() -> Result<()> {
+        let settings = profile_settings_from_value(&json!({
+            "language": "fr-CA",
+            "theme": "dark",
+            "timezone": "Asia/Shanghai",
+            "fonts": {"standard": "Noto Sans SC", "fixed": "Noto Sans Mono"},
+            "font_sizes": {"default_font_size": 18, "minimum_font_size": 10},
+            "extensions": [{"name": "Demo", "directory": "extensions/demo-123456789abc"}]
+        }))
+        .unwrap();
+        let exported = settings_json(&settings);
+        assert_eq!(exported["timezone"], "Asia/Shanghai");
+        assert_eq!(exported["fonts"]["standard"], "Noto Sans SC");
+        assert_eq!(exported["font_sizes"]["default_font_size"], 18);
+        assert_eq!(
+            exported["extensions"][0]["directory"],
+            "extensions/demo-123456789abc"
+        );
+        for invalid in [
+            json!({"fonts": {"standard": ""}}),
+            json!({"fonts": {"unknown": "x"}}),
+            json!({"fonts": {"standard": 12}}),
+            json!({"font_sizes": {"default_font_size": 7}}),
+            json!({"font_sizes": {"unknown": 12}}),
+            json!({"timezone": "../UTC"}),
+            json!({"extensions": [{"name": "x", "directory": "extensions/../x"}]}),
+            json!({"extensions": [{"name": "x", "directory": "/tmp/x"}]}),
+        ] {
+            assert!(profile_settings_from_value(&invalid).is_err(), "{invalid}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn extension_copy_limits_and_rejects_symlinks() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("appbox-extension-{}", local::unique()?));
+        let source = root.join("source");
+        let target = root.join("target");
+        fs::create_dir_all(source.join("assets"))?;
+        fs::write(
+            source.join("manifest.json"),
+            r#"{"manifest_version":3,"name":"Demo","version":"1.0"}"#,
+        )?;
+        fs::write(source.join("assets/app.js"), "console.log('ok')")?;
+        let result = (|| {
+            copy_extension_tree(&source, &target)?;
+            assert_eq!(
+                fs::read_to_string(target.join("manifest.json"))?,
+                r#"{"manifest_version":3,"name":"Demo","version":"1.0"}"#
+            );
+            assert!(target.join("assets/app.js").is_file());
+            fs::remove_dir_all(&target)?;
+            std::os::unix::fs::symlink("/etc/passwd", source.join("password"))?;
+            assert!(copy_extension_tree(&source, &target).is_err());
+            assert!(!target.join("password").exists());
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(root);
         result
     }
 }

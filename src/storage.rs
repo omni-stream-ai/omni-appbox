@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 const NODE_QUOTA: u64 = 30 * GIB;
+const PROJECT_QUOTA: u64 = 12 * GIB;
 const MIN_FREE: u64 = GIB;
 const SESSION_RESERVATION: u64 = GIB / 2;
 const MAX_SESSIONS: usize = 2;
@@ -47,18 +48,45 @@ pub fn run(args: &[String]) -> Result<()> {
     }
 }
 
-pub fn admit() -> Result<()> {
+pub fn admit(project: &str) -> Result<()> {
     let mut reservation = RESERVATION.lock().map_err(|_| "admission lock poisoned")?;
-    if reservation.is_none() {
-        *reservation = Some(reserve_with_cleanup(
-            &root()?,
+    let path = root()?;
+    let slot = if reservation.is_none() {
+        Some(reserve_with_cleanup(
+            &path,
             MAX_SESSIONS,
             SESSION_RESERVATION,
             MIN_FREE,
             NODE_QUOTA,
-        )?);
+        )?)
+    } else {
+        None
+    };
+    if enforce_project_quota(&path, project).is_err() {
+        let _ = crate::exchange::sweep_project(project);
+        clean_project_evidence(&path, project)?;
+        enforce_project_quota(&path, project)?;
+    }
+    if let Some(slot) = slot {
+        *reservation = Some(slot);
     }
     Ok(())
+}
+
+fn enforce_project_quota(root: &Path, project: &str) -> Result<u64> {
+    enforce_project_quota_with_limit(root, project, PROJECT_QUOTA)
+}
+
+fn enforce_project_quota_with_limit(root: &Path, project: &str, limit: u64) -> Result<u64> {
+    let usage = project_usage_at(root, project)?;
+    let required = usage.total.saturating_add(SESSION_RESERVATION);
+    if required > limit {
+        return Err(StoragePressure(format!(
+            "project storage quota exceeded ({required} bytes required, {limit} allowed for {project}; run appbox clean or remove exchange files)"
+        ))
+        .into());
+    }
+    Ok(usage.total)
 }
 
 fn reserve_with_cleanup(
@@ -141,12 +169,26 @@ pub fn summary() -> Result<serde_json::Value> {
     let disk = disk_space(&open_dir(&path)?)?;
     let recordings_disk = namespace_disk(&path, "recordings", &disk)?;
     let protected = protected_recordings(&path)?;
+    let projects = project_names_at(&path)?
+        .into_iter()
+        .map(|project| {
+            project_usage_at(&path, &project)
+                .map(|usage| {
+                    serde_json::json!({"project":project,"bytes":usage.total,
+                        "limit":PROJECT_QUOTA,"profiles":usage.profiles,
+                        "sessions":usage.sessions,"recordings":usage.recordings,
+                        "exchange":usage.exchange})
+                })
+                .map_err(Into::into)
+        })
+        .collect::<Result<Vec<_>>>()?;
     Ok(
         serde_json::json!({"bytes":stats.total,"limit":NODE_QUOTA,"available":disk.available,
         "cache":stats.cache,"profiles":stats.profiles,"recordings":stats.recordings,
         "recordings_available":recordings_disk.available,"recordings_total":recordings_disk.total,
         "protected_recordings":protected,"recordings_limit":RECORDING_QUOTA,
-        "sessions":stats.sessions,"concurrency":MAX_SESSIONS}),
+        "sessions":stats.sessions,"concurrency":MAX_SESSIONS,
+        "project_limit":PROJECT_QUOTA,"projects":projects}),
     )
 }
 
@@ -236,6 +278,7 @@ pub fn sweep() -> Result<()> {
 
 fn sweep_at(path: &Path) -> Result<()> {
     recover_partial_recordings(path)?;
+    crate::exchange::sweep()?;
     clean_inner(path, true, false)
 }
 
@@ -320,6 +363,19 @@ fn report(root: &Path) -> Result<()> {
         usage.sessions
     );
     println!("Profiles: {} bytes", usage.profiles);
+    println!("Project limit: {PROJECT_QUOTA} bytes");
+    for name in project_names_at(root)? {
+        let project = project_usage_at(root, &name)?;
+        println!(
+            "Project {name}: {} / {} bytes (profiles {}, sessions {}, recordings {}, exchange {})",
+            project.total,
+            PROJECT_QUOTA,
+            project.profiles,
+            project.sessions,
+            project.recordings,
+            project.exchange
+        );
+    }
     println!(
         "Recordings: {} / {} bytes",
         usage.recordings, RECORDING_QUOTA
@@ -371,6 +427,155 @@ fn usage(root: &Path) -> io::Result<Usage> {
     Ok(usage)
 }
 
+#[derive(Default)]
+struct ProjectUsage {
+    total: u64,
+    profiles: u64,
+    sessions: u64,
+    recordings: u64,
+    exchange: u64,
+}
+
+fn project_usage_at(root: &Path, project: &str) -> io::Result<ProjectUsage> {
+    let mount = mount_id(root)?;
+    let mut usage = ProjectUsage::default();
+    let mut seen = HashSet::new();
+    for (namespace, slot) in [("profiles", 0_u8), ("exchange", 1_u8)] {
+        let path = root.join(namespace).join(project);
+        let bytes = scan(&path, mount, &mut seen)?.bytes;
+        usage.total = usage.total.saturating_add(bytes);
+        match slot {
+            0 => usage.profiles = usage.profiles.saturating_add(bytes),
+            _ => usage.exchange = usage.exchange.saturating_add(bytes),
+        }
+    }
+    let recordings = root.join("recordings");
+    if let Ok(entries) = fs::read_dir(&recordings) {
+        for entry in entries {
+            let entry = entry?;
+            let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if !session_id(&id) || !entry.file_type()?.is_dir() {
+                continue;
+            }
+            if report_project(&entry.path().join(format!("{id}-report.json")))?
+                != Some(project.to_owned())
+            {
+                continue;
+            }
+            let bytes = scan(&entry.path(), mount, &mut seen)?.bytes;
+            usage.recordings = usage.recordings.saturating_add(bytes);
+            usage.total = usage.total.saturating_add(bytes);
+            let session = root.join(&id);
+            let bytes = scan(&session, mount, &mut seen)?.bytes;
+            usage.sessions = usage.sessions.saturating_add(bytes);
+            usage.total = usage.total.saturating_add(bytes);
+        }
+    }
+    Ok(usage)
+}
+
+fn report_project(path: &Path) -> io::Result<Option<String>> {
+    let Some(metadata) = metadata(path)? else {
+        return Ok(None);
+    };
+    if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 {
+        return Ok(None);
+    }
+    let Ok(report) = File::open(path).and_then(|file| {
+        serde_json::from_reader::<_, serde_json::Value>(file.take(4 * 1024 * 1024))
+            .map_err(io::Error::other)
+    }) else {
+        return Ok(None);
+    };
+    Ok(report["project"]
+        .as_str()
+        .filter(|project| crate::runtime::validate_name("project", project).is_ok())
+        .map(str::to_owned))
+}
+
+fn project_names_at(root: &Path) -> io::Result<Vec<String>> {
+    let mut names = HashSet::new();
+    for namespace in ["profiles", "exchange"] {
+        if let Ok(entries) = fs::read_dir(root.join(namespace)) {
+            for entry in entries {
+                let entry = entry?;
+                if entry.file_type()?.is_dir()
+                    && let Some(name) = entry.file_name().to_str()
+                    && crate::runtime::validate_name("project", name).is_ok()
+                {
+                    names.insert(name.to_owned());
+                }
+            }
+        }
+    }
+    if let Ok(entries) = fs::read_dir(root.join("recordings")) {
+        for entry in entries {
+            let entry = entry?;
+            let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if !session_id(&id) {
+                continue;
+            }
+            if let Some(project) = report_project(&entry.path().join(format!("{id}-report.json")))?
+            {
+                names.insert(project);
+            }
+        }
+    }
+    let mut names = names.into_iter().collect::<Vec<_>>();
+    names.sort();
+    Ok(names)
+}
+
+pub(crate) fn project_usage(project: &str) -> Result<serde_json::Value> {
+    let usage = project_usage_at(&root()?, project)?;
+    Ok(serde_json::json!({
+        "project": project,
+        "bytes": usage.total,
+        "limit": PROJECT_QUOTA,
+        "profiles": usage.profiles,
+        "sessions": usage.sessions,
+        "recordings": usage.recordings,
+        "exchange": usage.exchange,
+    }))
+}
+
+fn clean_project_evidence(root: &Path, project: &str) -> Result<()> {
+    let recordings_path = root.join("recordings");
+    let Some(recordings) = open_optional_dir(&recordings_path)? else {
+        return Ok(());
+    };
+    let mount = mount_id(&fd_path(&recordings))?;
+    let directory = Arc::new(recordings);
+    for entry in fs::read_dir(fd_path(&directory))? {
+        let entry = entry?;
+        let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !session_id(&id) || !entry.file_type()?.is_dir() {
+            continue;
+        }
+        if report_project(&entry.path().join(format!("{id}-report.json")))?
+            != Some(project.to_owned())
+        {
+            continue;
+        }
+        if let Some(candidate) = candidate(
+            &directory,
+            Path::new(&id),
+            PathBuf::from(&id),
+            mount,
+            Kind::Recording,
+        )? {
+            let _ = candidate.remove(mount)?;
+        }
+    }
+    Ok(())
+}
+
 fn minimum_free_for_volume(total: u64) -> u64 {
     (total / 10).clamp(1024 * 1024, MIN_FREE)
 }
@@ -412,6 +617,7 @@ fn check_secondary_floors(root: &Path, root_mount: u64) -> Result<()> {
 fn clean(root: &Path, apply: bool) -> Result<()> {
     if apply {
         recover_partial_recordings(root)?;
+        crate::exchange::sweep()?;
     }
     clean_inner(root, apply, true)
 }
@@ -1169,5 +1375,52 @@ mod tests {
         assert!(!old.exists());
         assert!(fresh.exists());
         assert!(profile.exists());
+    }
+
+    #[test]
+    fn project_usage_and_quota_are_scoped_to_each_project() {
+        let root = TestRoot::new();
+        let demo_profile = root.item("profiles/demo/profile-a", "data");
+        fs::write(demo_profile.join("blob"), vec![0; 64 * 1024]).unwrap();
+        let demo_exchange = root.0.join("exchange/demo");
+        fs::create_dir_all(&demo_exchange).unwrap();
+        fs::write(demo_exchange.join("report.pdf"), vec![0; 32 * 1024]).unwrap();
+        let other_profile = root.item("profiles/other/profile-a", "data");
+        fs::write(other_profile.join("blob"), vec![0; 16 * 1024]).unwrap();
+
+        let demo = project_usage_at(&root.0, "demo").unwrap();
+        assert!(demo.profiles > 0 && demo.exchange > 0);
+        assert_eq!(demo.total, demo.profiles + demo.exchange);
+        let other = project_usage_at(&root.0, "other").unwrap();
+        assert!(other.profiles > 0 && other.exchange == 0);
+
+        let limit = demo.total + SESSION_RESERVATION;
+        assert!(enforce_project_quota_with_limit(&root.0, "demo", limit).is_ok());
+        let error = enforce_project_quota_with_limit(&root.0, "demo", limit - 1).unwrap_err();
+        assert!(error.to_string().contains("project storage quota exceeded"));
+        assert!(root.0.join("profiles/other").exists());
+        assert_eq!(
+            project_names_at(&root.0).unwrap(),
+            vec!["demo".to_owned(), "other".to_owned()]
+        );
+    }
+
+    #[test]
+    fn project_cleanup_only_removes_that_projects_recordings() {
+        let root = TestRoot::new();
+        for (project, id) in [
+            ("demo", "local-0123456789abcdef"),
+            ("other", "local-fedcba9876543210"),
+        ] {
+            let recording = root.item(&format!("recordings/{id}"), ".lock");
+            fs::write(
+                recording.join(format!("{id}-report.json")),
+                serde_json::json!({"id":id,"project":project,"ended":123}).to_string(),
+            )
+            .unwrap();
+        }
+        clean_project_evidence(&root.0, "demo").unwrap();
+        assert!(!root.0.join("recordings/local-0123456789abcdef").exists());
+        assert!(root.0.join("recordings/local-fedcba9876543210").exists());
     }
 }

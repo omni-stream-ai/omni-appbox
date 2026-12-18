@@ -53,6 +53,10 @@ desk=$("$appbox" takeover "$id")
 
 本机会话空闲 15 分钟后退出，list 不续期。默认退出移除临时目录。start 末尾加 Profile 名称可在同一项目内复用浏览器数据，限单个写入实例。静态目录固定复用首次分配的端口，占用时启动失败。状态位于 XDG_STATE_HOME/appbox，默认 ~/.local/state/appbox。只为同一可信站点复用同一项目和 Profile。本机配额与崩溃清理见运行手册。
 
+项目 Profile 可导入语言、主题、时区、字体和解包扩展。品牌版 Google Chrome 137 及以后会忽略命令行加载的解包扩展，需要时用 `APPBOX_CHROME` 指向 Chromium 或 Chrome for Testing。
+
+浏览器下载和 Agent 上传共用 `<状态目录>/exchange/<项目>/`，单文件 512 MiB、单项目 2 GiB、全局 4 GiB，默认保留 24 小时。每个项目的 Profile、会话、录像和交换文件合计限制 12 GiB。用 `appbox exchange list|put|get|clear PROJECT` 管理，或使用 Web 控制台的「项目文件」面板。
+
 ## 可选 Docker 模式
 
 ```sh
@@ -96,6 +100,8 @@ APPBOX_DOCKER_SECCOMP_PROFILE=/etc/appbox/chromium-seccomp.json \
 cargo test 运行单元测试。cargo build 后运行 bash tests/smoke.sh，需 ImageMagick 7、Xvfb、xauth 和本机浏览器。脚本验证两种会话、单写互斥、状态恢复和停止清理。
 
 运行 `node tests/remote_viewer.cjs` 可用移动端触控仿真验证 HTTPS Viewer。需要 Node.js 22 或更高版本、Playwright、Chrome、OpenSSL、Xvfb 和 xauth。Playwright 安装在其他目录时，通过 `APPBOX_PLAYWRIGHT` 指定模块路径。代理和 AppBox 均监听回环地址。
+
+运行 `node tests/console_exchange.cjs` 用无头 Chrome 登录控制台，实际操作「项目文件」面板的上传、刷新、下载、删除和清空。依赖与上一条相同。
 
 设置 FFmpeg 路径后运行 `APPBOX_FFMPEG=/absolute/path/to/ffmpeg python3 tests/mcp_crash.py`，验证 MCP 进程被强制终止时 Worker 会封存录像并清理会话。
 

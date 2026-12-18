@@ -209,6 +209,10 @@
     .artifact-name { overflow: hidden; color: #505d54; font-size: 11px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
     .artifact-size { margin-top: 3px; color: #9aa49d; font-size: 10px; }
     .artifact-download { width: 29px; height: 29px; }
+    .exchange-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+    .exchange-actions .btn { cursor: pointer; }
+    .btn[hidden] { display: none; }
+    #exchangeList { max-height: 250px; overflow-y: auto; }
     .toast-region { position: fixed; z-index: 15; top: 18px; right: 18px; display: grid; gap: 8px; width: min(360px, calc(100vw - 36px)); pointer-events: none; }
     .toast {
       display: flex; align-items: flex-start; gap: 9px; padding: 12px 14px; border: 1px solid #e7eae5;
@@ -532,6 +536,26 @@
             <button class="btn compact" type="button" data-action="evidence-history" id="evidenceHistoryButton" hidden>按项目查看验收历史</button>
             <div class="artifact-list" id="artifactList"><div class="feed-empty">正在读取产物…</div></div>
           </section>
+
+          <section class="panel feed-panel" id="exchangePanel" aria-labelledby="exchangeTitle">
+            <div class="panel-head">
+              <div><h2 class="panel-title" id="exchangeTitle">项目文件</h2><p class="panel-caption">与 Agent 交换的文件，24 小时后自动清理。</p></div>
+              <button class="btn compact danger" type="button" id="exchangeClear" hidden>清空</button>
+            </div>
+            <div class="form-body">
+              <label class="field">
+                <span class="field-label">项目</span>
+                <input class="text-input" id="exchangeProject" maxlength="64" placeholder="例如 orders-web">
+              </label>
+              <div class="exchange-actions">
+                <button class="btn compact" type="button" id="exchangeRefresh">刷新</button>
+                <label class="btn compact" for="exchangeUpload">上传文件</label>
+                <input type="file" id="exchangeUpload" hidden>
+              </div>
+              <div class="field-hint" id="exchangeStatus" role="status">输入项目名后刷新列表。</div>
+              <div class="artifact-list" id="exchangeList"><div class="feed-empty">暂无文件。</div></div>
+            </div>
+          </section>
         </aside>
       </div>
     </main>
@@ -665,6 +689,7 @@
       var screenEmpty = $("#screenEmpty");
       var frameStatus = $("#frameStatus");
       var frameStatusText = $("#frameStatusText");
+      var exchangeProjectInput = $("#exchangeProject");
 
       function escapeHtml(value) {
         return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
@@ -997,6 +1022,7 @@
         }
 
         $("#selectedTitle").textContent = session.project || String(session.id);
+        if (session.project && !exchangeProjectInput.value) exchangeProjectInput.value = session.project;
         var runtimeLabel = sessionRuntimeLabel(session);
         $("#selectedMeta").textContent = "会话 " + String(session.id) + " · " + runtimeLabel;
         var modeBadge = session.mode === "desktop" ? '<span class="badge green">交互桌面</span>' : '<span class="badge">无头会话</span>';
@@ -1006,7 +1032,11 @@
         var recordingBadge = session.recording ? '<span class="badge red"><span class="mini-dot"></span>录制中</span>' : "";
         if (session.recording_error) recordingBadge = '<span class="badge red">录制失败</span>';
         var applicationBadge = session.application ? '<span class="badge green">项目运行中</span>' : "";
-        badges.innerHTML = modeBadge + applicationBadge + controlBadge + recordingBadge + (session.display ? '<span class="badge">显示器 ' + escapeHtml(session.display) + '</span>' : "");
+        var warnings = Array.isArray(session.warnings) ? session.warnings.filter(Boolean) : [];
+        var warningBadge = warnings.length
+          ? '<span class="badge orange" title="' + escapeHtml(warnings.join(" ")) + '">兼容提示</span>'
+          : "";
+        badges.innerHTML = modeBadge + applicationBadge + controlBadge + recordingBadge + warningBadge + (session.display ? '<span class="badge">显示器 ' + escapeHtml(session.display) + '</span>' : "");
 
         var buttons = '<button class="btn compact" type="button" data-action="refresh">刷新</button>';
         if (canManage() || state.role === "operator") {
@@ -1110,6 +1140,75 @@
           renderArtifacts();
         } catch (error) {
           $("#artifactList").innerHTML = '<div class="feed-empty">' + escapeHtml(errorText(error)) + '</div>';
+        }
+      }
+
+      function exchangeProject() {
+        var project = exchangeProjectInput.value.trim();
+        if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u.test(project)) {
+          toast("请输入有效的项目名称", "error");
+          return "";
+        }
+        localStorage.setItem("appbox.exchangeProject", project);
+        return project;
+      }
+
+      function exchangePath(project, name) {
+        return "projects/" + encodeURIComponent(project) + "/exchange" +
+          (name ? "/" + encodeURIComponent(name) : "");
+      }
+
+      function renderExchange(files) {
+        $("#exchangeClear").hidden = !(canManage() && files.length);
+        if (!files.length) {
+          $("#exchangeList").innerHTML = '<div class="feed-empty">该项目还没有交换文件。</div>';
+          return;
+        }
+        var icon = '<div class="file-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M6.5 3.8h7l4 4v12.4H6.5a2 2 0 0 1-2-2V5.8a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M13.5 4v4h4M8 13h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></div>';
+        $("#exchangeList").innerHTML = files.map(function (file) {
+          var name = escapeHtml(file.name);
+          var download = '<button class="quiet-icon artifact-download" type="button" data-exchange-download="' + name + '" title="下载 ' + name + '" aria-label="下载 ' + name + '"><svg viewBox="0 0 24 24" fill="none"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 18v2h14v-2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>';
+          var remove = canManage()
+            ? '<button class="quiet-icon artifact-download" type="button" data-exchange-remove="' + name + '" title="删除 ' + name + '" aria-label="删除 ' + name + '"><svg viewBox="0 0 24 24" fill="none"><path d="M5 7h14M10 7V4.8h4V7m-7 0 .8 12h8.4L17 7M10 10.5v6M14 10.5v6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'
+            : "";
+          return '<div class="artifact-item">' + icon +
+            '<div class="artifact-info"><div class="artifact-name" title="' + name + '">' + name +
+            '</div><div class="artifact-size">' + escapeHtml(formatSize(file.size)) + '</div></div>' +
+            download + remove + '</div>';
+        }).join("");
+      }
+
+      async function refreshExchange() {
+        var project = exchangeProject();
+        if (!project) return;
+        var status = $("#exchangeStatus");
+        status.textContent = "正在读取 " + project + "…";
+        try {
+          var result = await requestJson(exchangePath(project));
+          var files = Array.isArray(result.files) ? result.files : [];
+          renderExchange(files);
+          status.textContent = project + " · " + files.length + " 个文件";
+        } catch (error) {
+          status.textContent = errorText(error);
+          $("#exchangeList").innerHTML = '<div class="feed-empty">' + escapeHtml(errorText(error)) + '</div>';
+        }
+      }
+
+      function downloadExchange(name) {
+        var project = exchangeProjectInput.value.trim();
+        if (!project) return;
+        downloadArtifact(name, exchangePath(project, name));
+      }
+
+      async function removeExchange(name) {
+        var project = exchangeProjectInput.value.trim();
+        if (!project || !window.confirm("删除项目文件 " + name + "？")) return;
+        try {
+          await requestJson(exchangePath(project, name), { method: "DELETE" });
+          toast("已删除 " + name);
+          await refreshExchange();
+        } catch (error) {
+          toast(errorText(error), "error");
         }
       }
 
@@ -1896,6 +1995,62 @@
           onError(error);
         }
       }
+
+      exchangeProjectInput.value = localStorage.getItem("appbox.exchangeProject") || "";
+      exchangeProjectInput.addEventListener("keydown", function (event) {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          refreshExchange();
+        }
+      });
+      $("#exchangeRefresh").addEventListener("click", refreshExchange);
+      $("#exchangeClear").addEventListener("click", async function () {
+        var project = exchangeProject();
+        if (!project || !window.confirm("清空项目 " + project + " 的全部交换文件？")) return;
+        try {
+          await requestJson(exchangePath(project), { method: "DELETE" });
+          toast("已清空 " + project + " 的项目文件");
+          await refreshExchange();
+        } catch (error) {
+          toast(errorText(error), "error");
+        }
+      });
+      $("#exchangeUpload").addEventListener("change", async function (event) {
+        var file = event.target.files && event.target.files[0];
+        event.target.value = "";
+        var project = exchangeProject();
+        if (!file || !project) return;
+        var status = $("#exchangeStatus");
+        status.textContent = "正在上传 " + file.name + "…";
+        try {
+          var response = await fetch(apiUrl(exchangePath(project, file.name)), {
+            method: "PUT",
+            headers: {
+              "Authorization": "Bearer " + state.token,
+              "X-AppBox-Client": clientId,
+              "Content-Type": "application/octet-stream"
+            },
+            body: file
+          });
+          var data = null;
+          try { data = await response.json(); } catch (_) {}
+          if (!response.ok) throw new Error(data && data.error ? data.error : "上传失败（HTTP " + response.status + "）");
+          toast("已上传 " + file.name);
+          await refreshExchange();
+        } catch (error) {
+          status.textContent = errorText(error);
+          toast(errorText(error), "error");
+        }
+      });
+      $("#exchangeList").addEventListener("click", function (event) {
+        var download = event.target.closest("[data-exchange-download]");
+        if (download) {
+          downloadExchange(download.getAttribute("data-exchange-download"));
+          return;
+        }
+        var remove = event.target.closest("[data-exchange-remove]");
+        if (remove) removeExchange(remove.getAttribute("data-exchange-remove"));
+      });
 
       $("#loginForm").addEventListener("submit", async function (event) {
         event.preventDefault();

@@ -4,6 +4,7 @@ use crate::{
     storage::{fd_path, open_optional_dir, session_id},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -101,6 +102,22 @@ fn artifacts() -> Result<Vec<Value>> {
     }
     items.sort_by(|a, b| b["name"].as_str().cmp(&a["name"].as_str()));
     Ok(items)
+}
+
+fn download_exchange(project: &str, name: &str) -> Result<Reply> {
+    let name = percent_decode_str(name).decode_utf8()?;
+    let Some((path, file, _)) = crate::exchange::open_optional(project, &name)? else {
+        return Ok(json_reply(404, json!({"error":"文件不存在"})));
+    };
+    let mime = mime_guess::from_path(&path).first_or_octet_stream();
+    let encoded = utf8_percent_encode(&name, NON_ALPHANUMERIC).to_string();
+    Ok(Response::from_file(file)
+        .with_header(header("Content-Type", mime.as_ref()))
+        .with_header(header(
+            "Content-Disposition",
+            &format!("attachment; filename*=UTF-8''{encoded}"),
+        ))
+        .boxed())
 }
 
 fn project_report(project: &str, id: &str) -> Option<Value> {
@@ -343,6 +360,14 @@ impl Service {
                 .collect::<String>()
         );
         let forbidden = || Ok(json_reply(403, json!({"error":"无操作权限"})));
+        if method == "PUT"
+            && owner
+            && let ["api", "projects", project, "exchange", name] = route.as_slice()
+        {
+            let name = percent_decode_str(name).decode_utf8()?;
+            let item = crate::exchange::put_stream(project, &name, &mut req.as_reader(), true)?;
+            return Ok(json_reply(200, item));
+        }
         let body = if matches!(method.as_str(), "POST" | "PUT") {
             let mut bytes = Vec::new();
             req.as_reader().take(65537).read_to_end(&mut bytes)?;
@@ -377,6 +402,7 @@ impl Service {
                     "managed-session-lease",
                     "session-presence",
                     "profile-template-sessions",
+                    "download-exchange",
                 ]})
             }
             ("GET", ["api", "me"]) => json!({"role":grant.role}),
@@ -425,6 +451,27 @@ impl Service {
                 crate::storage::summary()?
             }
             ("GET", ["api", "storage"]) if owner => crate::storage::summary()?,
+            ("GET", ["api", "projects", project, "storage"]) if owner => {
+                crate::storage::project_usage(project)?
+            }
+            ("GET", ["api", "projects", project, "exchange"]) if owner => {
+                json!({"project":project,"files":crate::exchange::list(project)?})
+            }
+            ("GET", ["api", "projects", project, "exchange", name]) if owner => {
+                return download_exchange(project, name);
+            }
+            ("DELETE", ["api", "projects", project, "exchange"]) if owner => {
+                crate::exchange::clear(project)?;
+                json!({"project":project,"files":[]})
+            }
+            ("DELETE", ["api", "projects", project, "exchange", name]) if owner => {
+                let name = percent_decode_str(name).decode_utf8()?;
+                if crate::exchange::open_optional(project, &name)?.is_none() {
+                    return Ok(json_reply(404, json!({"error":"文件不存在"})));
+                }
+                crate::exchange::remove(project, &name)?;
+                json!({"removed":name})
+            }
             ("GET", ["api", "sessions"]) => {
                 let mut sessions = Vec::new();
                 for entry in fs::read_dir(root()?)? {

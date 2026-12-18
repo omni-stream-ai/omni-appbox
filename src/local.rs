@@ -1055,7 +1055,7 @@ pub fn worker(args: &[String]) -> Result<()> {
         lifetime,
         profile_template: profile_template.map(str::to_owned),
     };
-    let result = crate::storage::admit()
+    let result = crate::storage::admit(project)
         .and_then(|_| serve_worker(&dir, &id, project, target, profile, mode, options));
     if let Err(e) = &result {
         let _ = writeln!(std::io::stdout(), "error: {e}");
@@ -1111,6 +1111,7 @@ fn serve_worker(
         None
     };
     let display = screen.as_ref().map(|s| s.1.as_str());
+    let mut warnings = Vec::new();
     let (mut session, mut app_process, lock) = if is_android {
         let device = crate::platform::AndroidSession::start(project, || lifetime.check_owner())?;
         (Session::Android(device), None, None)
@@ -1157,9 +1158,11 @@ fn serve_worker(
         let lock = File::create(profile_dir.join("lock"))?;
         lock.try_lock()
             .map_err(|_| "project profile already in use")?;
-        if let Some(name) = profile_template {
-            crate::projects::prepare_template(&profile_dir, name)?;
-        }
+        let browser_profile = if let Some(name) = profile_template {
+            crate::projects::prepare_template(&profile_dir, name)?
+        } else {
+            crate::projects::BrowserProfile::default()
+        };
         let url = if target.starts_with("http://") || target.starts_with("https://") {
             let url = url::Url::parse(target)?;
             if !url.username().is_empty() || url.password().is_some() {
@@ -1177,11 +1180,28 @@ fn serve_worker(
         } else {
             None
         };
-        if profile_template.is_none() {
-            crate::projects::prepare(&profile_dir)?;
-        }
+        let browser_profile = if profile_template.is_none() {
+            crate::projects::prepare(&profile_dir)?
+        } else {
+            browser_profile
+        };
         lifetime.check_owner()?;
-        let browser = Browser::launch(&profile_dir.join("browser"), &url, display, dir, viewport)?;
+        let download_dir = crate::exchange::ensure_project_dir(project)?;
+        let browser = Browser::launch(
+            &profile_dir.join("browser"),
+            &url,
+            display,
+            dir,
+            viewport,
+            crate::browser::LaunchOptions {
+                timezone: browser_profile.timezone.as_deref(),
+                extensions: &browser_profile.extensions,
+                download_dir: &download_dir,
+            },
+        )?;
+        if let Some(warning) = Browser::extension_warning(&browser_profile.extensions) {
+            warnings.push(warning);
+        }
         (Session::Web(browser), app_process, Some(lock))
     };
     lifetime.check_owner()?;
@@ -1199,6 +1219,9 @@ fn serve_worker(
     }
     if let SessionLifetime::Managed(seconds) = lifetime {
         info["managed_lease_seconds"] = json!(seconds);
+    }
+    if !warnings.is_empty() {
+        info["warnings"] = json!(warnings);
     }
     let mut control = crate::control::Control::default();
     let evidence_dir = crate::evidence::directory(id)?;

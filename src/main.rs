@@ -3,6 +3,7 @@ mod browser;
 mod control;
 mod doctor;
 mod evidence;
+mod exchange;
 mod local;
 mod mcp;
 mod native;
@@ -61,6 +62,7 @@ appbox serve [127.0.0.1:8790]"
         "serve" => server::run(&args),
         "platform" => platform::run(&args),
         "clean" | "storage" => storage::run(&args),
+        "exchange" => exchange::run(&args[1..]),
         "doctor" => doctor::run(&args[1..]),
         "docker" => runtime::run(&args[1..]).map_err(Into::into),
         "worker" => local::worker(&args[1..]),

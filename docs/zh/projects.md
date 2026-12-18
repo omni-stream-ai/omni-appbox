@@ -30,7 +30,7 @@ Omni Code Bridge 的 AppBox 入口可以使用 `target: "configured"`，此时�
 
 Android 应用配置保存在 `projects/android/`。使用 `save-android` 保存 AVD 名称、APK 的绝对路径和应用包名。`start-android` 创建独立的模拟器会话，等待 Android 启动后安装 APK 并打开应用，随后输出会话 ID。可用 `appbox platform android screenshot SESSION_ID OUTPUT` 截图，用 `appbox platform android tap SESSION_ID X Y` 点击，验收结束后用 `appbox platform android stop SESSION_ID` 停止会话。
 
-项目 Profile 位于 `profiles/<项目>/<名称>/`。创建时可以使用已保存的 Profile 模板作为初始设置。模板只保存语言、主题和书签。
+项目 Profile 位于 `profiles/<项目>/<名称>/`。创建时可以使用已保存的 Profile 模板作为初始设置。模板保存语言、主题、时区、字体/字号、书签和扩展引用。
 
 ```sh
 appbox profile create personal demo qa
@@ -40,14 +40,15 @@ appbox profile export personal demo qa ./qa-profile.json
 appbox profile import personal demo qa ./qa-profile.json
 appbox profile import-bookmarks personal demo qa "$HOME/.config/google-chrome/Default/Bookmarks"
 appbox profile import-preferences personal demo qa "$HOME/.config/google-chrome/Default/Preferences"
+appbox profile import-extension personal demo qa /absolute/path/to/unpacked-extension
 appbox profile export template zh-work ./zh-work.json
 appbox profile import template zh-work ./zh-work.json
 appbox project start demo --profile-template zh-work
 ```
 
-`--profile-template` 将模板中的语言、主题和书签应用到本次会话的临时 Profile。即使项目配置了持久 Profile，本次会话也使用独立副本。停止后清理临时副本。可将 AppBox 个人 Profile 导出为 JSON，再导入 Profile 模板，以复用此前导入的浏览器设置。
+`--profile-template` 将模板中的语言、主题、时区、字体、书签和扩展应用到本次会话的临时 Profile。即使项目配置了持久 Profile，本次会话也使用独立副本。停止后清理临时副本。可将 AppBox 个人 Profile 导出为 JSON，再导入 Profile 模板，以复用此前导入的浏览器设置。
 
-Profile JSON 只接受以下字段。主题可选 `system`、`light` 或 `dark`。书签地址必须使用 HTTP(S)，不能带用户名或密码。未知字段会导致导入失败，因此凭据、Cookie、历史记录和站点存储不会进入导出文件。
+Profile JSON 只接受 `language`、`theme`、`bookmarks`、`timezone`、`fonts`、`font_sizes` 和 `extensions`。导出文件只记录扩展引用，不包含扩展文件；跨 Profile 导入前需先在目标 Profile 导入相同扩展。主题可选 `system`、`light` 或 `dark`。时区使用 IANA 名称，例如 `Asia/Tokyo`。字体键可选 `standard`、`serif`、`sansserif`、`fixed`、`math`、`fantasy`、`cursive`。字号键可选 `default_font_size`、`default_fixed_font_size`、`minimum_font_size`，范围 8–72。扩展项只含 `name` 和 `extensions/` 下的相对 `directory`。书签地址必须使用 HTTP(S)，不能带用户名或密码。未知字段会导致导入失败，因此凭据、Cookie、历史记录和站点存储不会进入导出文件。
 
 `import-bookmarks` 只读 Chrome/Chromium 的 `Bookmarks` JSON 文件，递归导入 HTTP(S) 书签并按 URL 去重。它不会读取 Cookie、密码、历史记录、扩展或站点存储。导入前应关闭正在修改该文件的浏览器，导入结果仍需通过 Profile 锁写入 AppBox 的项目 Profile。
 
@@ -61,7 +62,7 @@ Profile JSON 只接受以下字段。主题可选 `system`、`light` 或 `dark`�
 }
 ```
 
-启动会话时，Worker 在持有 Profile 锁后读取 `profile.json`，并将语言、主题和书签写入 `browser/Default` 下的 Chrome 用户数据。Chrome 自己的密码、Cookie、历史记录和站点数据仍由其 Profile 管理，不会由 JSON 导入或导出。
+启动会话时，Worker 在持有 Profile 锁后读取 `profile.json`，将语言、主题、字体和字号写入 `browser/Default` 下的 Chrome `Preferences`，将时区传给浏览器进程，并加载扩展目录。Chrome 自己的密码、Cookie、历史记录和站点数据仍由其 Profile 管理，不会由 JSON 导入或导出。
 
 ## Android 项目配置
 

@@ -81,6 +81,8 @@
 
 ## 当前验证记录
 
+2026-12-18，Profile 增加时区、字体/字号和解包扩展导入，项目增加文件交换与 12 GiB 配额。真实 Chrome 验证了 `Asia/Tokyo` 时区和字体写入；扩展内容脚本在品牌版 Chrome 158 中未执行，会话现在返回兼容警告并提示改用 Chromium 或 Chrome for Testing。`tests/api.py` 覆盖交换区上传、列表、下载、缺失文件 404、删除、清空和未授权访问，`tests/exchange_download.py` 用真实无头 Chrome 点击下载并在项目交换区比对内容。Rust 52 项单测和严格 Clippy 通过。控制台新增项目文件面板，`tests/console_exchange.cjs` 已在无头 Chrome 中通过登录、上传、刷新、下载、删除和清空操作，并确认清空后列表与交换目录为空。
+
 2026-12-18，真实 xterm 原生桌面使用 AppBox MCP 与 REST API 完成截图、点击和键盘文字输入、远程 Controller 授权、MP4 录制、证据读取及清理。第二个体验实例使用独立 Xvfb 和 HOME。期间模拟的宿主桌面窗口焦点及鼠标坐标保持不变。
 
 Android 验证使用 Pixel 8 API 35 AVD 和本地签名的测试 APK，状态目录位于空间充足的 `/data`。通过 MCP 安装并启动后，由 Android Activity Manager 确认该应用进入前台，随后验证 PNG 截图和点按。分别在模拟器引导期间和运行期间向 MCP 发送 SIGKILL，确认该会话的模拟器、私有 ADB 进程和临时目录均被回收。

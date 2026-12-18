@@ -10,6 +10,12 @@ use std::time::{Duration, Instant};
 
 pub struct Process(pub Child);
 
+pub(crate) struct LaunchOptions<'a> {
+    pub timezone: Option<&'a str>,
+    pub extensions: &'a [std::path::PathBuf],
+    pub download_dir: &'a Path,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct ViewportPreset {
     pub(crate) name: &'static str,
@@ -71,7 +77,41 @@ pub struct Browser {
 }
 
 impl Browser {
+    /// Branded Google Chrome 137+ ignores `--load-extension` for unpacked
+    /// extensions. Chromium and Chrome for Testing still honor it.
+    pub(crate) fn extension_warning(extensions: &[std::path::PathBuf]) -> Option<String> {
+        if extensions.is_empty() {
+            return None;
+        }
+        let executable = Self::executable().ok()?;
+        let branded = executable
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("google-chrome"));
+        if !branded {
+            return None;
+        }
+        let major = chrome_major_version(&executable);
+        if major.is_some_and(|major| major < 137) {
+            return None;
+        }
+        Some(format!(
+            "{} 自 Chrome 137 起会忽略通过 --load-extension 加载的解包扩展，{} 个 Profile 扩展可能不会生效。可将 APPBOX_CHROME 指向 Chromium 或 Chrome for Testing 以加载扩展。",
+            executable.display(),
+            extensions.len()
+        ))
+    }
+
     pub(crate) fn executable() -> Result<std::path::PathBuf> {
+        if let Some(path) = std::env::var_os("APPBOX_CHROME") {
+            let path = std::path::PathBuf::from(path);
+            if !path.is_file() {
+                return Err(
+                    format!("APPBOX_CHROME does not point to a file: {}", path.display()).into(),
+                );
+            }
+            return Ok(path);
+        }
         let path = std::env::var_os("PATH").ok_or("missing PATH")?;
         [
             "google-chrome",
@@ -94,6 +134,7 @@ impl Browser {
         display: Option<&str>,
         dir: &Path,
         viewport: Option<ViewportPreset>,
+        options: LaunchOptions<'_>,
     ) -> Result<Self> {
         let (client, child) = UnixStream::pair()?;
         client.set_read_timeout(Some(Duration::from_secs(12)))?;
@@ -119,7 +160,6 @@ impl Browser {
                 "--no-default-browser-check",
                 "--disable-background-networking",
                 "--disable-sync",
-                "--disable-extensions",
                 "--disk-cache-size=16777216",
                 "--disable-dev-shm-usage",
             ])
@@ -133,6 +173,26 @@ impl Browser {
                 .arg("--proxy-server=http://127.0.0.1:9")
                 .arg("--disable-quic")
                 .arg("--disable-crash-reporter");
+        }
+        if options.extensions.is_empty() {
+            cmd.arg("--disable-extensions");
+        } else {
+            let paths = options
+                .extensions
+                .iter()
+                .map(|path| {
+                    path.to_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| "extension path must be UTF-8".to_owned())
+                })
+                .collect::<std::result::Result<Vec<_>, _>>()?
+                .join(",");
+            cmd.arg(format!("--disable-extensions-except={paths}"))
+                .arg(format!("--load-extension={paths}"))
+                .arg("--disable-features=DisableLoadExtensionCommandLineSwitch");
+        }
+        if let Some(timezone) = options.timezone {
+            cmd.env("TZ", timezone);
         }
         if viewport.is_some() {
             cmd.arg("--force-device-scale-factor=1");
@@ -200,6 +260,23 @@ impl Browser {
                 .ok_or("attach failed")?
                 .to_owned(),
         );
+        let download_path = options
+            .download_dir
+            .to_str()
+            .ok_or("download directory must be UTF-8")?
+            .to_owned();
+        if browser
+            .browser_call(
+                "Browser.setDownloadBehavior",
+                json!({"behavior":"allow","downloadPath":download_path,"eventsEnabled":true}),
+            )
+            .is_err()
+        {
+            let _ = browser.call(
+                "Page.setDownloadBehavior",
+                json!({"behavior":"allow","downloadPath":download_path}),
+            );
+        }
         browser.call("Page.enable", json!({}))?;
         if viewport.is_some() {
             browser.call(
@@ -238,6 +315,13 @@ impl Browser {
             std::thread::sleep(Duration::from_millis(80));
         }
         Err("navigation timed out".into())
+    }
+
+    fn browser_call(&mut self, method: &str, params: Value) -> Result<Value> {
+        let page = self.page.take();
+        let result = self.call(method, params);
+        self.page = page;
+        result
     }
 
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value> {
@@ -301,4 +385,15 @@ impl Browser {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+fn chrome_major_version(executable: &Path) -> Option<u32> {
+    let output = Command::new(executable).arg("--version").output().ok()?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    text.split_whitespace()
+        .find_map(|word| word.split('.').next()?.parse::<u32>().ok())
 }

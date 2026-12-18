@@ -50,6 +50,8 @@
 
 ## 本轮验证记录
 
+- 2026-12-18 Profile 扩展与项目文件交换：时区、字体/字号、解包扩展导入，浏览器下载定向到项目交换区，交换区 CLI 和 owner API，项目级 12 GiB 配额与项目范围清理。Rust 52 项单测、严格 Clippy、`tests/api.py` 和真实 Chrome 下载测试通过。品牌版 Chrome 158 忽略命令行解包扩展，已改为返回会话警告；Chromium 和 Chrome for Testing 可通过 `APPBOX_CHROME` 指定。控制台项目文件面板经 `tests/console_exchange.cjs` 在无头 Chrome 中完成上传、刷新、下载、删除和清空回归。
+
 - 2026-12-18 最终回归通过：Rust 47 项单元测试、`cargo fmt --check` 和严格 Clippy；`tests/api.py` 覆盖 Viewer、授权、控制权和证据保留；`tests/remote_viewer.cjs` 在 Chrome 中验证 HTTPS 移动端 Viewer、证据保留和独立控制台的 Android 配置；`tests/smoke.sh`、`tests/mcp.py`、`tests/mcp_crash.py`、`tests/project_runner.py`、`tests/profile_import.py`、`tests/profile_cache.py`、`tests/recording_failure.py`、`tests/crash_recording.py`、`tests/native_desktop.py`、`tests/disk_full.py` 和 `tests/stress.py` 全部通过，压测 30 轮后状态目录净增 4 KiB；Bridge AppBox 测试 9 项通过、3 项忽略（含需要现场环境的真实浏览器用例），Omni Code 页面与 BridgeClient 共 78 项 Flutter 测试通过。已停止且证据仍保留的会话重复 `stop` 返回 200，证据清理后仍返回错误。
 
 - 2026-12-18 真实 Xvfb 中运行 xterm 原生 Linux 应用。AppBox MCP 和 REST API 均完成截图、点击、键盘输入、录屏、停止和回收。独立远程体验使用新 HOME 与另一 Xvfb。受控桌面操作后，独立模拟宿主桌面的窗口焦点和鼠标坐标保持不变。Omni Code 原生目标的真实生产路由测试已实现，执行结果记录在验收文档。

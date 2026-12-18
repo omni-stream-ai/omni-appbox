@@ -30,7 +30,25 @@ HTTPS 反向代理终止 TLS 后，将根路径和 `/api/` 原样转发到回环
 
 本机浏览器默认同时最多 2 个，启动按每个 512 MiB 预留校验，要求状态盘另留 1 GiB，状态目录预算 30 GiB。独立录像盘另留总量 10% 空间，最低 1 MiB，最高 1 GiB。运行 `appbox storage` 查看各卷余量。启动预检不能限制运行中所有进程的实时内存、CPU 与状态目录外写入。Android、VM、远端及 Docker 独立计量，需分别停止。
 
-运行 `appbox storage` 查看本机占用，`appbox clean` 预览，`appbox clean --apply` 重新核对后回收。控制台服务启动时及每 5 分钟自动核对。本机会话启动遇到磁盘水位或节点配额限制时，无论从 CLI、MCP 还是控制台发起，都会先按同一保留策略清理，再重试一次。活跃租约、持久 Profile 和未知目录受保护。证据默认 24 小时，池上限 6 GiB，超限可能提前清理。要长期保存的文件请及时下载。带受管标志的缓存按 7 天和 10 GiB 预算淘汰。
+运行 `appbox storage` 查看本机占用，`appbox clean` 预览，`appbox clean --apply` 重新核对后回收。控制台服务启动时及每 5 分钟自动核对。本机会话启动遇到磁盘水位、节点配额或项目配额限制时，无论从 CLI、MCP 还是控制台发起，都会先按同一保留策略清理，再重试一次。活跃租约、持久 Profile 和未知目录受保护。证据默认 24 小时，池上限 6 GiB，超限可能提前清理。要长期保存的文件请及时下载。带受管标志的缓存按 7 天和 10 GiB 预算淘汰。
+
+每个项目的 Profile、会话、录像和交换文件合计限制为 12 GiB，启动时另算 512 MiB 会话预留。项目超限时先清该项目过期的交换文件，再清该项目可回收的录像，不会修改其他项目的资源。`appbox storage` 和 `GET /api/storage` 列出各项目占用，`GET /api/projects/{project}/storage` 返回单个项目的明细。
+
+## 项目文件交换
+
+浏览器下载和 Agent 上传共用 `<状态目录>/exchange/<项目>/`。Chrome 通过 CDP 将下载定向到该目录，目录不存在时创建。单文件上限 512 MiB，单项目上限 2 GiB、最多 200 个文件，全局上限 4 GiB。文件默认保留 24 小时，`appbox clean` 和服务启动清理会删除过期项。
+
+```sh
+appbox exchange put orders ./report.pdf
+appbox exchange put orders ./fixture.zip fixtures.zip --force
+appbox exchange list orders
+appbox exchange get orders report.pdf ./downloads/report.pdf
+appbox exchange remove orders fixtures.zip
+appbox exchange clear orders
+appbox exchange path orders
+```
+
+控制台的「项目文件」面板提供同一套上传、刷新、下载和删除操作。文件名不能包含路径、控制字符或前置点，写入使用临时文件和原子改名，拒绝符号链接。
 
 ## REST 与事件
 
@@ -65,7 +83,12 @@ HTTPS 反向代理终止 TLS 后，将根路径和 `/api/` 原样转发到回环
 | GET {id}/console | 返回受权限保护的浏览器 Console error/warn 缓存 |
 | GET {id}/logs | 读取项目启动进程日志末尾。日志文件单次会话上限 16 MiB，接口返回末尾最多 16 KiB |
 | GET artifacts、artifacts/{name} | 查看及下载截图、录像分段和报告。证据分享令牌仅能访问本会话的文件及 GET me |
-| GET storage、GET clean、POST clean | 存储统计（含受保护证据占用）、预览和执行当前清理策略 |
+| GET storage、GET clean、POST clean | 存储统计（含受保护证据占用和项目占用）、预览和执行当前清理策略 |
+| GET projects/{project}/storage | 所有者读取单个项目的 Profile、会话、录像、交换文件占用和 12 GiB 限额 |
+| GET projects/{project}/exchange | 所有者列出项目交换区文件及其大小和修改时间 |
+| PUT projects/{project}/exchange/{name} | 所有者以原始请求体上传文件，同名覆盖，单文件最多 512 MiB |
+| GET projects/{project}/exchange/{name} | 所有者下载交换文件，文件名按 UTF-8 百分号编码 |
+| DELETE projects/{project}/exchange/{name}、DELETE projects/{project}/exchange | 删除单个文件或清空该项目的交换区 |
 
 对已经停止、证据仍在保留期的会话重复调用 POST {id}/stop 返回 200 和空对象，可以在超时重试或调用方补偿时安全重复执行。证据按策略清理后再停止同一会话仍返回错误，此时用 GET {id}/presence 判断 Worker 是否已回收。
 
