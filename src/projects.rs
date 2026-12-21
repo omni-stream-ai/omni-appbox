@@ -776,7 +776,7 @@ fn profile_import_firefox(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn copy_directory(source: &Path, destination: &Path) -> Result<()> {
+pub(crate) fn copy_directory(source: &Path, destination: &Path) -> Result<()> {
     let mut files = 0_u64;
     let mut bytes = 0_u64;
     copy_directory_inner(source, destination, 0, &mut files, &mut bytes)
@@ -797,16 +797,20 @@ fn copy_directory_inner(
         let entry = entry?;
         let source_path = entry.path();
         let target_path = destination.join(entry.file_name());
+        if matches!(
+            entry.file_name().to_str(),
+            Some("parent.lock" | "lock" | ".parentlock")
+        ) || entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.ends_with("-wal") || name.ends_with("-shm"))
+        {
+            continue;
+        }
         let file_type = entry.file_type()?;
         if file_type.is_dir() {
             copy_directory_inner(&source_path, &target_path, depth + 1, files, bytes)?;
         } else if file_type.is_file() {
-            if matches!(
-                entry.file_name().to_str(),
-                Some("parent.lock" | "lock" | ".parentlock")
-            ) {
-                continue;
-            }
             *files += 1;
             if *files > 100_000 {
                 return Err("Firefox profile contains too many files".into());

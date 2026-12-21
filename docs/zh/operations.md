@@ -62,7 +62,7 @@ appbox exchange path orders
 | POST start 的 mode 字段 | Web 项目可传 `desktop` 直接启动交互桌面，省略时启动无头浏览器。直接启动桌面时，省略 Profile 会使用临时 Profile |
 | POST start 的 viewport 字段 | 可选 `mobile`、`tablet`、`laptop`、`pc`，对应 390×844、834×1112、1366×768、1440×900 的 CSS 视口。另开的体验桌面继承所选尺寸 |
 | POST start 的 profile_template 字段 | 所有者可指定 Profile 模板名称。AppBox 将模板设置应用到本次会话的临时 Profile。与 profile、firefox_profile 互斥 |
-| POST start 的 firefox_profile 字段 | 所有者可传 Firefox Profile 的绝对路径，显式复用 Cookie 和站点存储。只允许 Firefox，与 profile、profile_template、temporary_profile 互斥。Profile 被占用或存在 Firefox 锁文件时启动失败，会话清理不会删除该目录 |
+| POST start 的 firefox_profile 字段 | 所有者可传 Firefox Profile 的绝对路径，显式复用 Cookie 和站点存储。只允许 Firefox，与 profile、profile_template、temporary_profile 互斥。Profile 空闲时直接复用，Profile 被占用时自动创建快照。原目录不会被删除，快照随会话清理 |
 | POST start 的 managed_lease_seconds 字段、POST {id}/lease | 所有者可设置 1 至 600 秒的会话续租时限。另开的体验桌面继承时限并独立续租。成功续租返回 204。超时按正常停止流程保存证据并清理资源 |
 | GET queue、POST queue/{job}/cancel | 查看队列和取消等待任务 |
 | GET {id}/health、{id}/frame | 文档加载状态和 PNG 画面 |

@@ -55,7 +55,7 @@ appbox profile import-firefox personal orders firefox /home/user/.mozilla/firefo
 APPBOX_BROWSER=firefox appbox project start orders --profile firefox
 ~~~
 
-直接使用现有 Profile，适合一次性人工体验或查看当前站点状态。路径必须是绝对路径，Firefox 必须已关闭，AppBox 会为该路径建立独占锁，会话结束时不会删除用户目录。
+直接使用现有 Profile，适合一次性人工体验或查看当前站点状态。路径必须是绝对路径。Firefox 未占用 Profile 时，AppBox 会为该路径建立独占锁。Firefox 正在运行时，AppBox 自动创建一致性快照并使用快照启动，原 Firefox 不会被关闭，会话结束后快照会清理。
 
 ~~~sh
 APPBOX_BROWSER=firefox appbox project start orders --firefox-profile /home/user/.mozilla/firefox/abcd.default-release

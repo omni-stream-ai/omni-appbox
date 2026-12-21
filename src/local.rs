@@ -1100,6 +1100,52 @@ fn remove_session(dir: &Path) -> Result<()> {
     Err(format!("could not remove {}", dir.display()).into())
 }
 
+fn snapshot_firefox_profile(source: &Path, session_dir: &Path) -> Result<PathBuf> {
+    let destination = session_dir.join("firefox-profile-snapshot");
+    crate::projects::copy_directory(source, &destination)?;
+    for entry in walk_files(&destination)? {
+        let Some(name) = entry.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !(name.ends_with(".sqlite") || name.ends_with(".sqlite3") || name.ends_with(".db")) {
+            continue;
+        }
+        let mut header = [0_u8; 16];
+        let Ok(mut input) = File::open(&entry) else {
+            continue;
+        };
+        if input.read_exact(&mut header).is_err() || &header != b"SQLite format 3\0" {
+            continue;
+        }
+        let backup = entry.with_extension("appbox-backup");
+        let escaped = backup.to_string_lossy().replace('\'', "''");
+        let status = Command::new("sqlite3")
+            .arg(&entry)
+            .arg(format!(".backup '{}'", escaped))
+            .status();
+        if status.as_ref().is_ok_and(|status| status.success()) {
+            fs::rename(backup, entry)?;
+        } else {
+            let _ = fs::remove_file(backup);
+        }
+    }
+    Ok(destination)
+}
+
+fn walk_files(directory: &Path) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            files.extend(walk_files(&path)?);
+        } else if entry.file_type()?.is_file() {
+            files.push(path);
+        }
+    }
+    Ok(files)
+}
+
 fn serve_worker(
     dir: &Path,
     id: &str,
@@ -1128,6 +1174,7 @@ fn serve_worker(
     };
     let display = screen.as_ref().map(|s| s.1.as_str());
     let mut warnings = Vec::new();
+    let mut shared_snapshot = false;
     let (mut session, mut app_process, lock) = if is_android {
         let device = crate::platform::AndroidSession::start(project, || lifetime.check_owner())?;
         (Session::Android(device), None, None)
@@ -1173,12 +1220,6 @@ fn serve_worker(
             if !path.is_dir() {
                 return Err("firefox_profile must be a directory".into());
             }
-            if ["parent.lock", "lock", ".parentlock"]
-                .iter()
-                .any(|name| path.join(name).exists())
-            {
-                return Err("Firefox profile is already in use".into());
-            }
             let lock_dir = root()?.join("shared-firefox-locks");
             fs::create_dir_all(&lock_dir)?;
             use std::hash::{Hash, Hasher};
@@ -1191,10 +1232,16 @@ fn serve_worker(
                 .create(true)
                 .truncate(false)
                 .open(&lock_path)?;
-            lock.try_lock()
-                .map_err(|_| "Firefox profile is already in use")?;
-            shared_lock = Some(lock);
-            path
+            let profile_locked = ["parent.lock", "lock", ".parentlock"]
+                .iter()
+                .any(|name| path.join(name).exists());
+            if profile_locked || lock.try_lock().is_err() {
+                shared_snapshot = true;
+                snapshot_firefox_profile(&path, dir)?
+            } else {
+                shared_lock = Some(lock);
+                path
+            }
         } else if profile.is_empty() {
             dir.join("temporary")
         } else {
@@ -1272,7 +1319,11 @@ fn serve_worker(
     let mode = if runtime.is_some() { "desktop" } else { mode };
     let mut info = json!({"project":project,"target":target,"profile":if shared_firefox {"shared-firefox"} else if profile.is_empty(){"temporary"}else{profile},"mode":mode,"display":display,"application":app_process.is_some() || is_android});
     if shared_firefox {
-        info["profile_mode"] = json!("shared");
+        info["profile_mode"] = json!(if shared_snapshot {
+            "snapshot"
+        } else {
+            "shared"
+        });
     }
     if let Some(runtime) = runtime {
         info["runtime"] = json!(runtime);
