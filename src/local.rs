@@ -2,7 +2,7 @@ use crate::browser::{Browser, Process, ViewportPreset};
 use crate::runtime::{canonical_static_dir, validate_name};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use std::fs::{self, DirBuilder, File};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::os::unix::fs::DirBuilderExt;
@@ -406,6 +406,7 @@ pub(crate) enum SessionProfile<'a> {
     Temporary,
     Personal(&'a str),
     Template(&'a str),
+    FirefoxPath(&'a str),
 }
 
 #[derive(Clone, Copy)]
@@ -542,6 +543,10 @@ pub(crate) fn start_session_with_run(
     lifetime: SessionLifetime,
 ) -> Result<String> {
     validate_name("project", project)?;
+    let firefox_profile_path = match &profile {
+        SessionProfile::FirefoxPath(path) => Some((*path).to_owned()),
+        _ => None,
+    };
     let (profile, profile_template) = match profile {
         SessionProfile::Personal(name) => {
             validate_name("profile", name)?;
@@ -552,6 +557,7 @@ pub(crate) fn start_session_with_run(
             ("", Some(name))
         }
         SessionProfile::Default | SessionProfile::Temporary => ("", None),
+        SessionProfile::FirefoxPath(_) => ("", None),
     };
     start_worker(
         project,
@@ -563,6 +569,7 @@ pub(crate) fn start_session_with_run(
             viewport,
             lifetime,
             profile_template: profile_template.map(str::to_owned),
+            firefox_profile_path,
         },
     )
 }
@@ -583,6 +590,7 @@ pub(crate) fn start_native_session(
             viewport,
             lifetime,
             profile_template: None,
+            firefox_profile_path: None,
         },
     )
 }
@@ -599,6 +607,7 @@ pub(crate) fn start_android_session(project: &str, lifetime: SessionLifetime) ->
             viewport: None,
             lifetime,
             profile_template: None,
+            firefox_profile_path: None,
         },
     )
 }
@@ -615,6 +624,7 @@ fn start_worker(
         viewport,
         lifetime,
         profile_template,
+        firefox_profile_path,
     } = options;
     let mut command = Command::new(std::env::current_exe()?);
     command
@@ -636,6 +646,7 @@ fn start_worker(
         &managed_lease_seconds,
         profile_template.as_deref().unwrap_or_default(),
         &owner_pid,
+        firefox_profile_path.as_deref().unwrap_or(""),
     ]);
     let mut worker = command
         .stdin(Stdio::null())
@@ -999,6 +1010,7 @@ struct WorkerOptions {
     viewport: Option<ViewportPreset>,
     lifetime: SessionLifetime,
     profile_template: Option<String>,
+    firefox_profile_path: Option<String>,
 }
 
 pub fn worker(args: &[String]) -> Result<()> {
@@ -1029,13 +1041,14 @@ pub fn worker(args: &[String]) -> Result<()> {
         .filter(|value| !value.is_empty())
         .map(|value| value.parse::<u32>())
         .transpose()?;
+    let firefox_profile_path = args.get(9).filter(|value| !value.is_empty());
     if (mode == "android"
         && (!target.is_empty()
             || !profile.is_empty()
             || run.is_some()
             || viewport.is_some()
             || profile_template.is_some()))
-        || args.len() > 9
+        || args.len() > 10
         || (profile_template.is_some() && !profile.is_empty())
         || (owner_pid.is_some() && managed_lease_seconds.is_some())
     {
@@ -1054,6 +1067,7 @@ pub fn worker(args: &[String]) -> Result<()> {
         viewport,
         lifetime,
         profile_template: profile_template.map(str::to_owned),
+        firefox_profile_path: firefox_profile_path.map(|value| value.to_owned()),
     };
     let result = crate::storage::admit(project)
         .and_then(|_| serve_worker(&dir, &id, project, target, profile, mode, options));
@@ -1100,9 +1114,11 @@ fn serve_worker(
         viewport,
         lifetime,
         profile_template,
+        firefox_profile_path,
     } = options;
     lifetime.check_owner()?;
     let profile_template = profile_template.as_deref();
+    let shared_firefox = firefox_profile_path.is_some();
     let is_native = mode == "native";
     let is_android = mode == "android";
     let screen = if mode == "desktop" || is_native {
@@ -1148,17 +1164,55 @@ fn serve_worker(
         }
         (Session::Native(desktop), Some(process), None)
     } else {
-        let profile_dir = if profile.is_empty() {
+        if shared_firefox && !Browser::is_firefox()? {
+            return Err("firefox_profile requires APPBOX_BROWSER=firefox or APPBOX_FIREFOX".into());
+        }
+        let mut shared_lock = None;
+        let profile_dir = if let Some(path) = firefox_profile_path {
+            let path = fs::canonicalize(path)?;
+            if !path.is_dir() {
+                return Err("firefox_profile must be a directory".into());
+            }
+            if ["parent.lock", "lock", ".parentlock"]
+                .iter()
+                .any(|name| path.join(name).exists())
+            {
+                return Err("Firefox profile is already in use".into());
+            }
+            let lock_dir = root()?.join("shared-firefox-locks");
+            fs::create_dir_all(&lock_dir)?;
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            path.to_string_lossy().hash(&mut hasher);
+            let lock_path = lock_dir.join(format!("{:x}.lock", hasher.finish()));
+            let lock = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&lock_path)?;
+            lock.try_lock()
+                .map_err(|_| "Firefox profile is already in use")?;
+            shared_lock = Some(lock);
+            path
+        } else if profile.is_empty() {
             dir.join("temporary")
         } else {
             validate_name("profile", profile)?;
             root()?.join("profiles").join(project).join(profile)
         };
         fs::create_dir_all(&profile_dir)?;
-        let lock = File::create(profile_dir.join("lock"))?;
-        lock.try_lock()
-            .map_err(|_| "project profile already in use")?;
-        let browser_profile = if let Some(name) = profile_template {
+        let lock = if !shared_firefox {
+            let lock = File::create(profile_dir.join("lock"))?;
+            lock.try_lock()
+                .map_err(|_| "project profile already in use")?;
+            Some(lock)
+        } else {
+            shared_lock
+        };
+        let browser_profile = if shared_firefox {
+            crate::projects::BrowserProfile::default()
+        } else if let Some(name) = profile_template {
             crate::projects::prepare_template(&profile_dir, name)?
         } else {
             crate::projects::BrowserProfile::default()
@@ -1170,7 +1224,8 @@ fn serve_worker(
             }
             url.to_string()
         } else {
-            serve(canonical_static_dir(Path::new(target))?, &profile_dir)?
+            let serving_root = if shared_firefox { dir } else { &profile_dir };
+            serve(canonical_static_dir(Path::new(target))?, serving_root)?
         };
         lifetime.check_owner()?;
         let app_process = if let Some(run) = &run {
@@ -1180,15 +1235,22 @@ fn serve_worker(
         } else {
             None
         };
-        let browser_profile = if profile_template.is_none() {
+        let browser_profile = if shared_firefox {
+            browser_profile
+        } else if profile_template.is_none() {
             crate::projects::prepare(&profile_dir)?
         } else {
             browser_profile
         };
         lifetime.check_owner()?;
         let download_dir = crate::exchange::ensure_project_dir(project)?;
+        let browser_path = if shared_firefox {
+            profile_dir.clone()
+        } else {
+            Browser::profile_path(&profile_dir.join("browser"))?
+        };
         let browser = Browser::launch(
-            &Browser::profile_path(&profile_dir.join("browser"))?,
+            &browser_path,
             &url,
             display,
             dir,
@@ -1208,7 +1270,10 @@ fn serve_worker(
     lifetime.check_owner()?;
     let runtime = (is_native || is_android).then_some(mode);
     let mode = if runtime.is_some() { "desktop" } else { mode };
-    let mut info = json!({"project":project,"target":target,"profile":if profile.is_empty(){"temporary"}else{profile},"mode":mode,"display":display,"application":app_process.is_some() || is_android});
+    let mut info = json!({"project":project,"target":target,"profile":if shared_firefox {"shared-firefox"} else if profile.is_empty(){"temporary"}else{profile},"mode":mode,"display":display,"application":app_process.is_some() || is_android});
+    if shared_firefox {
+        info["profile_mode"] = json!("shared");
+    }
     if let Some(runtime) = runtime {
         info["runtime"] = json!(runtime);
     }

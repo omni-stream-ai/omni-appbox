@@ -132,6 +132,10 @@ impl Browser {
         Ok(Self::selected()?.1)
     }
 
+    pub(crate) fn is_firefox() -> Result<bool> {
+        Ok(matches!(Self::selected()?.0, BrowserKind::Firefox))
+    }
+
     pub(crate) fn profile_path(profile_root: &Path) -> Result<PathBuf> {
         let (kind, _) = Self::selected()?;
         Ok(match kind {

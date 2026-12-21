@@ -80,7 +80,7 @@ pub fn run(args: &[String]) -> Result<()> {
 }
 
 fn usage() -> &'static str {
-    "usage: appbox project list [--templates] | project save NAME TARGET [--template] [--profile NAME] [--run-dir PATH --run-json JSON_ARGV] | project save-native NAME --run-dir PATH --run-json JSON_ARGV | project start-native NAME [--viewport PRESET] | project save-android NAME --avd AVD --apk PATH --package PACKAGE | project start-android NAME | project detect TARGET | project start NAME [--template] [--profile NAME | --profile-template NAME] [--mode headless|desktop] | profile create personal PROJECT NAME [--template NAME] | profile create template NAME | profile import personal PROJECT NAME INPUT | profile import-bookmarks personal PROJECT NAME CHROME_BOOKMARKS | profile import-preferences personal PROJECT NAME CHROME_PREFERENCES | profile import template NAME INPUT | profile import-extension personal PROJECT NAME DIR | profile export personal PROJECT NAME OUTPUT | profile export template NAME OUTPUT"
+    "usage: appbox project list [--templates] | project save NAME TARGET [--template] [--profile NAME] [--run-dir PATH --run-json JSON_ARGV] | project save-native NAME --run-dir PATH --run-json JSON_ARGV | project start-native NAME [--viewport PRESET] | project save-android NAME --avd AVD --apk PATH --package PACKAGE | project start-android NAME | project detect TARGET | project start NAME [--template] [--profile NAME | --firefox-profile PATH | --profile-template NAME] [--mode headless|desktop] | profile create personal PROJECT NAME [--template NAME] | profile create template NAME | profile import personal PROJECT NAME INPUT | profile import-bookmarks personal PROJECT NAME CHROME_BOOKMARKS | profile import-preferences personal PROJECT NAME CHROME_PREFERENCES | profile import template NAME INPUT | profile import-extension personal PROJECT NAME DIR | profile import-firefox personal PROJECT NAME DIR | profile export personal PROJECT NAME OUTPUT | profile export template NAME OUTPUT"
 }
 
 fn run_project(args: &[String]) -> Result<()> {
@@ -244,6 +244,12 @@ fn project_start(args: &[String]) -> Result<()> {
             {
                 index += 1;
                 profile = SessionProfile::Template(&args[index]);
+            }
+            "--firefox-profile"
+                if matches!(profile, SessionProfile::Default) && index + 1 < args.len() =>
+            {
+                index += 1;
+                profile = SessionProfile::FirefoxPath(&args[index]);
             }
             "--mode" if !mode_set && index + 1 < args.len() => {
                 index += 1;
@@ -515,6 +521,7 @@ fn run_profile(args: &[String]) -> Result<()> {
         Some("import-bookmarks") => profile_import_bookmarks(&args[1..]),
         Some("import-preferences") => profile_import_preferences(&args[1..]),
         Some("import-extension") => profile_import_extension(&args[1..]),
+        Some("import-firefox") => profile_import_firefox(&args[1..]),
         Some("export") => profile_export(&args[1..]),
         _ => Err(usage().into()),
     }
@@ -722,6 +729,102 @@ fn profile_import_preferences(args: &[String]) -> Result<()> {
         settings.font_sizes = font_sizes;
     }
     write_profile_settings(&destination, &settings)
+}
+
+fn profile_import_firefox(args: &[String]) -> Result<()> {
+    let [kind, project, profile, input] = args else {
+        return Err(usage().into());
+    };
+    if kind != "personal" {
+        return Err("Firefox profile import only supports personal profiles".into());
+    }
+    validate_name("project", project).map_err(other_error)?;
+    validate_name("profile", profile).map_err(other_error)?;
+    let source = fs::canonicalize(input)?;
+    if !source.is_dir() {
+        return Err("Firefox profile source must be a directory".into());
+    }
+    let destination = personal_profile_dir(project, profile)?;
+    let settings = destination.join("profile.json");
+    if !settings.is_file() {
+        return Err("profile does not exist; create it before importing Firefox profile".into());
+    }
+    if destination.starts_with(&source) {
+        return Err("Firefox profile source cannot contain the AppBox destination".into());
+    }
+    let target = destination.join("browser").join("firefox");
+    if ["parent.lock", "lock", ".parentlock"]
+        .iter()
+        .any(|name| source.join(name).exists())
+    {
+        return Err("Firefox profile is in use; close Firefox before importing it".into());
+    }
+    let staging = destination.join(format!(".firefox-import-{}", std::process::id()));
+    if staging.exists() {
+        fs::remove_dir_all(&staging)?;
+    }
+    if let Err(error) = copy_directory(&source, &staging) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    let _lock = lock_profile_settings(&settings)?;
+    if target.exists() {
+        fs::remove_dir_all(&target)?;
+    }
+    fs::create_dir_all(target.parent().ok_or("invalid profile path")?)?;
+    fs::rename(staging, target)?;
+    Ok(())
+}
+
+fn copy_directory(source: &Path, destination: &Path) -> Result<()> {
+    let mut files = 0_u64;
+    let mut bytes = 0_u64;
+    copy_directory_inner(source, destination, 0, &mut files, &mut bytes)
+}
+
+fn copy_directory_inner(
+    source: &Path,
+    destination: &Path,
+    depth: usize,
+    files: &mut u64,
+    bytes: &mut u64,
+) -> Result<()> {
+    if depth > 32 {
+        return Err("Firefox profile directory nesting is too deep".into());
+    }
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let source_path = entry.path();
+        let target_path = destination.join(entry.file_name());
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            copy_directory_inner(&source_path, &target_path, depth + 1, files, bytes)?;
+        } else if file_type.is_file() {
+            if matches!(
+                entry.file_name().to_str(),
+                Some("parent.lock" | "lock" | ".parentlock")
+            ) {
+                continue;
+            }
+            *files += 1;
+            if *files > 100_000 {
+                return Err("Firefox profile contains too many files".into());
+            }
+            *bytes = bytes.saturating_add(entry.metadata()?.len());
+            if *bytes > 2 * 1024 * 1024 * 1024 {
+                return Err("Firefox profile is larger than 2 GiB".into());
+            }
+            fs::copy(&source_path, &target_path)?;
+        } else {
+            return Err(format!(
+                "Firefox profile contains unsupported file: {}",
+                source_path.display()
+            )
+            .into());
+        }
+    }
+    Ok(())
 }
 
 fn profile_import_extension(args: &[String]) -> Result<()> {

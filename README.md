@@ -55,6 +55,8 @@ desk=$("$appbox" takeover "$id")
 
 项目 Profile 可导入语言、主题、时区、字体和解包扩展。品牌版 Google Chrome 137 及以后会忽略命令行加载的解包扩展，需要时用 APPBOX_CHROME 指向 Chromium 或 Chrome for Testing。Firefox 支持验收会话、输入、截图、录屏和下载，当前会对 Profile 解包扩展返回兼容提示并跳过加载。
 
+Firefox 会话默认使用隔离 Profile。需要复用用户登录状态时，可先用 appbox profile import-firefox personal PROJECT NAME DIR 导入一份受管副本，再用 APPBOX_BROWSER=firefox appbox project start PROJECT --profile NAME 启动。一次性直接共享原 Profile 时，使用 --firefox-profile /absolute/path 或 API 的 firefox_profile 字段。直接共享要求关闭 Firefox，AppBox 使用独占锁并在结束时保留用户目录。
+
 浏览器下载和 Agent 上传共用 `<状态目录>/exchange/<项目>/`，单文件 512 MiB、单项目 2 GiB、全局 4 GiB，默认保留 24 小时。每个项目的 Profile、会话、录像和交换文件合计限制 12 GiB。用 `appbox exchange list|put|get|clear PROJECT` 管理，或使用 Web 控制台的「项目文件」面板。
 
 ## 可选 Docker 模式

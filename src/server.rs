@@ -547,10 +547,11 @@ impl Service {
                     },
                 };
                 let profile = body["profile"].as_str().unwrap_or("");
+                let firefox_profile = body.get("firefox_profile");
                 let target = body["target"].as_str().unwrap_or("");
                 let profile = if let Some(template) = body.get("profile_template") {
-                    if body.get("profile").is_some() {
-                        return Err("profile and profile_template cannot be used together".into());
+                    if body.get("profile").is_some() || firefox_profile.is_some() {
+                        return Err("profile, firefox_profile, and profile_template cannot be used together".into());
                     }
                     SessionProfile::Template(
                         template
@@ -558,7 +559,24 @@ impl Service {
                             .ok_or("profile_template must be a string")?,
                     )
                 } else if body["temporary_profile"] == true {
+                    if firefox_profile.is_some() {
+                        return Err("firefox_profile cannot be used with temporary_profile".into());
+                    }
                     SessionProfile::Temporary
+                } else if let Some(firefox_profile) = firefox_profile {
+                    if body.get("profile").is_some() {
+                        return Err("profile and firefox_profile cannot be used together".into());
+                    }
+                    let name = firefox_profile
+                        .as_str()
+                        .ok_or("firefox_profile must be a string")?;
+                    if name.is_empty() {
+                        return Err("firefox_profile must not be empty".into());
+                    }
+                    if !std::path::Path::new(name).is_absolute() {
+                        return Err("firefox_profile must be an absolute path".into());
+                    }
+                    SessionProfile::FirefoxPath(name)
                 } else if profile.is_empty() {
                     if mode == "desktop" {
                         SessionProfile::Temporary

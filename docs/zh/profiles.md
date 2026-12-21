@@ -41,9 +41,27 @@ appbox start orders http://127.0.0.1:3000 chrome
 | 偏好 | 已实现语言、主题、时区和字体族/字号导入。字体名称必须为 1–128 个可打印字符，字号限制 8–72 px |
 | 扩展 | 已实现从本机解包目录复制扩展。每个 Profile 最多 8 个，单个扩展最多 2000 个文件、32 MiB，拒绝符号链接、特殊文件及 `.git`/`.svn` |
 | 下载文件 | 已实现按项目隔离的文件交换区。Agent 可上传、列出和下载，浏览器下载也写入同一目录。单文件 512 MiB，项目 2 GiB，全局 4 GiB，默认保留 24 小时 |
-| 登录和支付 | 不交换登录状态、密码、支付信息或完整浏览器目录。AppBox 内的登录有效期由网站决定 |
+| 登录和支付 | 默认不交换登录状态、密码、支付信息或完整浏览器目录。明确选择 Firefox 共享模式时会复用该 Profile 的 Cookie、站点存储和登录状态 |
 
-当前版本已实现书签导入导出、语言/主题/时区/字体偏好导入、解包扩展导入和项目文件交换区。导入仍只读取白名单字段，不读取历史记录、Cookie、密码和站点存储。
+当前版本已实现书签导入导出、语言/主题/时区/字体偏好导入、解包扩展导入和项目文件交换区。默认导入仍只读取白名单字段，不读取历史记录、Cookie、密码和站点存储。
+
+Firefox 另外支持两种明确的共享方式。默认会话仍使用隔离 Profile。
+
+复制到 AppBox 管理目录，适合长期复用登录状态，同时不占用用户正在运行的 Firefox。
+
+~~~sh
+appbox profile create personal orders firefox
+appbox profile import-firefox personal orders firefox /home/user/.mozilla/firefox/abcd.default-release
+APPBOX_BROWSER=firefox appbox project start orders --profile firefox
+~~~
+
+直接使用现有 Profile，适合一次性人工体验或查看当前站点状态。路径必须是绝对路径，Firefox 必须已关闭，AppBox 会为该路径建立独占锁，会话结束时不会删除用户目录。
+
+~~~sh
+APPBOX_BROWSER=firefox appbox project start orders --firefox-profile /home/user/.mozilla/firefox/abcd.default-release
+~~~
+
+HTTP API 使用 firefox_profile 传绝对路径。它与 profile、profile_template 和 temporary_profile 互斥，并且只允许 Firefox 后端。共享 Profile 可能包含敏感 Cookie，不会写入日志、报告或会话信息。
 
 扩展复制到 `<profile>/extensions/`，`profile.json` 只记录名称和相对目录。模板扩展在派生 Profile 时重新复制，不直接共享模板目录。Chromium 浏览器启动时通过 `--load-extension` 加载这些目录。Firefox 会话当前保留扩展引用但跳过加载，并在会话信息中返回兼容提示。
 
