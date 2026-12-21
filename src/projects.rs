@@ -31,6 +31,7 @@ struct ProfileExtension {
 
 #[derive(Default)]
 pub(crate) struct BrowserProfile {
+    pub language: String,
     pub timezone: Option<String>,
     pub extensions: Vec<PathBuf>,
 }
@@ -1743,6 +1744,7 @@ fn apply_profile_settings(
         }
     }
     Ok(BrowserProfile {
+        language: settings.language.clone(),
         timezone: settings.timezone.clone(),
         extensions,
     })

@@ -81,6 +81,8 @@
 
 ## 当前验证记录
 
+2026-12-21，加入 Firefox WebDriver BiDi 浏览器后端。APPBOX_BROWSER=firefox 已通过真实 Firefox 160 的启动、导航、截图、点击、文字输入、等待文本和停止清理回归。Firefox 下载目录通过专用 user.js 配置。Profile 解包扩展暂未在 Firefox 后端加载，会话会返回兼容提示。
+
 2026-12-18，Profile 增加时区、字体/字号和解包扩展导入，项目增加文件交换与 12 GiB 配额。真实 Chrome 验证了 `Asia/Tokyo` 时区和字体写入；扩展内容脚本在品牌版 Chrome 158 中未执行，会话现在返回兼容警告并提示改用 Chromium 或 Chrome for Testing。`tests/api.py` 覆盖交换区上传、列表、下载、缺失文件 404、删除、清空和未授权访问，`tests/exchange_download.py` 用真实无头 Chrome 点击下载并在项目交换区比对内容。Rust 52 项单测和严格 Clippy 通过。控制台新增项目文件面板，`tests/console_exchange.cjs` 已在无头 Chrome 中通过登录、上传、刷新、下载、删除和清空操作，并确认清空后列表与交换目录为空。
 
 2026-12-18，真实 xterm 原生桌面使用 AppBox MCP 与 REST API 完成截图、点击和键盘文字输入、远程 Controller 授权、MP4 录制、证据读取及清理。第二个体验实例使用独立 Xvfb 和 HOME。期间模拟的宿主桌面窗口焦点及鼠标坐标保持不变。

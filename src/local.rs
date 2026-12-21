@@ -1188,12 +1188,13 @@ fn serve_worker(
         lifetime.check_owner()?;
         let download_dir = crate::exchange::ensure_project_dir(project)?;
         let browser = Browser::launch(
-            &profile_dir.join("browser"),
+            &Browser::profile_path(&profile_dir.join("browser"))?,
             &url,
             display,
             dir,
             viewport,
             crate::browser::LaunchOptions {
+                language: &browser_profile.language,
                 timezone: browser_profile.timezone.as_deref(),
                 extensions: &browser_profile.extensions,
                 download_dir: &download_dir,

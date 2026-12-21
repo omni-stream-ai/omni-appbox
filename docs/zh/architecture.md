@@ -29,7 +29,7 @@ Worker 主动建立认证控制通道，接收分配任务，在本机执行运�
 
 ## Web 测试与接管
 
-可信 Web 测试优先使用现有服务 URL，由 Worker 启动本机已安装的 Chrome 或 Chromium，以无头模式运行并使用专用 Profile。浏览器优先通过 Playwright/CDP 提供结构化观察。默认不启用 Docker、Xvfb 或录制。
+可信 Web 测试优先使用现有服务 URL，由 Worker 启动本机已安装的 Chrome、Chromium 或 Firefox，以无头模式运行并使用专用 Profile。Chrome/Chromium 使用私有 CDP 管道，Firefox 使用本机 WebDriver BiDi Remote Agent。默认不启用 Docker、Xvfb 或录制。
 
 按需接管时，Worker 在独立 Xvfb 显示中启动新的有头浏览器会话，以干净的 Profile 打开测试的起始目标。原会话状态不迁移。远程 Viewer、HTTPS 移动端触控、分段录屏和证据回放已实现并通过本机与回环代理验证，公网吞吐和 WebRTC 留待后续。
 

@@ -45,7 +45,7 @@ appbox start orders http://127.0.0.1:3000 chrome
 
 当前版本已实现书签导入导出、语言/主题/时区/字体偏好导入、解包扩展导入和项目文件交换区。导入仍只读取白名单字段，不读取历史记录、Cookie、密码和站点存储。
 
-扩展复制到 `<profile>/extensions/`，`profile.json` 只记录名称和相对目录。模板扩展在派生 Profile 时重新复制，不直接共享模板目录。浏览器启动时通过 `--load-extension` 加载这些目录。
+扩展复制到 `<profile>/extensions/`，`profile.json` 只记录名称和相对目录。模板扩展在派生 Profile 时重新复制，不直接共享模板目录。Chromium 浏览器启动时通过 `--load-extension` 加载这些目录。Firefox 会话当前保留扩展引用但跳过加载，并在会话信息中返回兼容提示。
 
 命令行加载解包扩展依赖 Chromium 的 `--load-extension`。品牌版 Google Chrome 137 及以后会忽略该开关。遇到这种组合时，会话信息返回 `warnings`，控制台在会话徽标中显示「兼容提示」。把 `APPBOX_CHROME` 指向 Chromium 或 Chrome for Testing 的可执行文件即可加载扩展，品牌 Chrome 仍可用于其他 Profile 设置。
 

@@ -15,7 +15,7 @@ target/debug/appbox serve
 
 ## 本机试用
 
-需要 Rust 工具链及 PATH 中的 google-chrome、google-chrome-stable、chromium 或 chromium-browser。Chrome 保留自身沙箱。仅使用可信站点或专门的静态输出目录，运行期间本机其他进程也可能访问该目录的 HTTP 服务。命令行参数不要包含密码或访问凭证。
+需要 Rust 工具链及 PATH 中的 google-chrome、google-chrome-stable、chromium、chromium-browser 或 firefox。默认使用 Chrome/Chromium，可通过 APPBOX_BROWSER=firefox 选择 Firefox，也可用 APPBOX_FIREFOX=/absolute/path/to/firefox 指定可执行文件。Firefox 使用 WebDriver BiDi，Chrome 保留自身沙箱。仅使用可信站点或专门的静态输出目录，运行期间本机其他进程也可能访问该目录的 HTTP 服务。命令行参数不要包含密码或访问凭证。
 
 ```sh
 cargo build
@@ -53,7 +53,7 @@ desk=$("$appbox" takeover "$id")
 
 本机会话空闲 15 分钟后退出，list 不续期。默认退出移除临时目录。start 末尾加 Profile 名称可在同一项目内复用浏览器数据，限单个写入实例。静态目录固定复用首次分配的端口，占用时启动失败。状态位于 XDG_STATE_HOME/appbox，默认 ~/.local/state/appbox。只为同一可信站点复用同一项目和 Profile。本机配额与崩溃清理见运行手册。
 
-项目 Profile 可导入语言、主题、时区、字体和解包扩展。品牌版 Google Chrome 137 及以后会忽略命令行加载的解包扩展，需要时用 `APPBOX_CHROME` 指向 Chromium 或 Chrome for Testing。
+项目 Profile 可导入语言、主题、时区、字体和解包扩展。品牌版 Google Chrome 137 及以后会忽略命令行加载的解包扩展，需要时用 APPBOX_CHROME 指向 Chromium 或 Chrome for Testing。Firefox 支持验收会话、输入、截图、录屏和下载，当前会对 Profile 解包扩展返回兼容提示并跳过加载。
 
 浏览器下载和 Agent 上传共用 `<状态目录>/exchange/<项目>/`，单文件 512 MiB、单项目 2 GiB、全局 4 GiB，默认保留 24 小时。每个项目的 Profile、会话、录像和交换文件合计限制 12 GiB。用 `appbox exchange list|put|get|clear PROJECT` 管理，或使用 Web 控制台的「项目文件」面板。
 
@@ -100,6 +100,8 @@ APPBOX_DOCKER_SECCOMP_PROFILE=/etc/appbox/chromium-seccomp.json \
 cargo test 运行单元测试。cargo build 后运行 bash tests/smoke.sh，需 ImageMagick 7、Xvfb、xauth 和本机浏览器。脚本验证两种会话、单写互斥、状态恢复和停止清理。
 
 运行 `node tests/remote_viewer.cjs` 可用移动端触控仿真验证 HTTPS Viewer。需要 Node.js 22 或更高版本、Playwright、Chrome、OpenSSL、Xvfb 和 xauth。Playwright 安装在其他目录时，通过 `APPBOX_PLAYWRIGHT` 指定模块路径。代理和 AppBox 均监听回环地址。
+
+设置 `APPBOX_BROWSER=firefox` 后运行 `python3 tests/firefox.py`，可验证 Firefox 的 WebDriver BiDi 启动、截图、点击、文字输入、等待文本和清理。Firefox 也可通过 `APPBOX_FIREFOX` 指定可执行文件。
 
 运行 `node tests/console_exchange.cjs` 用无头 Chrome 登录控制台，实际操作「项目文件」面板的上传、刷新、下载、删除和清空。依赖与上一条相同。
 
