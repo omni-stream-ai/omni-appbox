@@ -50,47 +50,47 @@ jobs:
         include:
           - os: macos
             runner: macos-latest
-            arch: x64
-            target: x86_64-apple-darwin
-          - os: macos
-            runner: macos-latest
-            arch: arm64
-            target: aarch64-apple-darwin
+            platform: apple-darwin
           - os: windows
             runner: windows-2025
-            arch: x64
-            target: x86_64-pc-windows-msvc
-          - os: windows
-            runner: windows-2025
-            arch: arm64
-            target: aarch64-pc-windows-msvc
+            platform: pc-windows-msvc
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: appbox-linux-${{ matrix.arch }}
-          path: dist
-      - name: Embed matching Linux runtime in native launcher
+          pattern: appbox-linux-*
+          path: runtimes
+      - name: Embed matching Linux runtimes in native launchers
         env:
-          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          rustup target add "$TARGET"
-          rustc --edition 2024 -O --target "$TARGET" packaging/launcher.rs -o launcher${{ runner.os == 'Windows' && '.exe' || '' }}
-          cd dist
-          rm appbox
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            mv ../launcher.exe appbox.exe
-            sha256sum appbox.exe > SHA256SUMS
-          else
-            mv ../launcher appbox
-            arch=x86_64
-            if [[ "$TARGET" == aarch64-* ]]; then arch=arm64; fi
-            lipo appbox -verify_arch "$arch"
-            shasum -a 256 appbox > SHA256SUMS
-          fi
+          for arch in x64 arm64; do
+            cpu=x86_64
+            if [[ "$arch" == arm64 ]]; then cpu=aarch64; fi
+            target="$cpu-$PLATFORM"
+            rustup target add "$target"
+            mv "runtimes/appbox-linux-$arch" dist
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              rustc --edition 2024 -O --target "$target" packaging/launcher.rs -o dist/appbox.exe
+              rm dist/appbox
+              (cd dist && sha256sum appbox.exe > SHA256SUMS)
+            else
+              rustc --edition 2024 -O --target "$target" packaging/launcher.rs -o launcher
+              mv -f launcher dist/appbox
+              if [[ "$arch" == arm64 ]]; then cpu=arm64; fi
+              lipo dist/appbox -verify_arch "$cpu"
+              (cd dist && shasum -a 256 appbox > SHA256SUMS)
+            fi
+            mv dist "out-$arch"
+          done
       - uses: actions/upload-artifact@v7
         with:
-          name: appbox-${{ matrix.os }}-${{ matrix.arch }}
-          path: dist/
+          name: appbox-${{ matrix.os }}-x64
+          path: out-x64/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: appbox-${{ matrix.os }}-arm64
+          path: out-arm64/
           if-no-files-found: error
