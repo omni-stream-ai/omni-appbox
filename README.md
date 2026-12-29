@@ -35,10 +35,10 @@ if [ "$(uname -s)" = Darwin ]; then ./appbox --install-runtime; fi
 **Windows PowerShell**
 
 ```powershell
-if ((Get-FileHash .ppbox.exe).Hash -ne (Get-Content .\SHA256SUMS).Split(' ')[0]) { throw 'SHA256 mismatch' }
-.ppbox.exe --install-runtime
-.ppbox.exe doctor
-.ppbox.exe serve
+if ((Get-FileHash .\appbox.exe).Hash -ne (Get-Content .\SHA256SUMS).Split(' ')[0]) { throw 'SHA256 mismatch' }
+.\appbox.exe --install-runtime
+.\appbox.exe doctor
+.\appbox.exe serve
 ```
 
 Windows 可提前设置 `$env:APPBOX_WSL_DISTRO = 'Ubuntu'` 选择发行版。首次使用和更新 Windows / macOS 包时执行一次 `--install-runtime`，将内置程序安装到 Linux 的 `~/.local/lib/appbox/appbox`。后续通过宿主机启动器调用，目录、截图路径和 localhost 均按 Linux 环境解释，请使用 Linux 绝对路径。启动器未做平台代码签名或公证。
