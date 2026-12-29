@@ -92,6 +92,29 @@ with tempfile.TemporaryDirectory() as temp:
         assert api(direct + "/presence") == {"present": False}
         api(direct + "/stop", {})
         assert api("sessions") == []
+        realtime = api("start", {"project": "demo", "mode": "realtime"})["id"]
+        try:
+            [info] = api("sessions")
+            assert info["id"] == realtime and info["mode"] == "realtime"
+            request = Request(url + "/api/" + realtime + "/realtime", headers={
+                "Authorization": "Bearer " + owner,
+            })
+            with urlopen(request, timeout=20) as response:
+                assert response.status == 200
+                assert response.headers.get_content_type() == "multipart/x-mixed-replace"
+                assert "boundary=appbox-frame" in response.headers["Content-Type"]
+                first_part = response.read1(1024 * 1024)
+                assert b"--appbox-frame\r\n" in first_part
+                assert b"Content-Type: image/png\r\n" in first_part
+                assert b"\x89PNG\r\n\x1a\n" in first_part
+        finally:
+            api(realtime + "/stop", {})
+        headless = api("start", {"project": "demo", "mode": "headless"})["id"]
+        try:
+            api(headless + "/realtime", status=409)
+        finally:
+            api(headless + "/stop", {})
+        assert api("sessions") == []
         viewport_fixture = Path(temp) / "viewport"
         viewport_fixture.mkdir()
         (viewport_fixture / "index.html").write_text("""<!doctype html>

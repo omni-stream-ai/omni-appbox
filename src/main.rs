@@ -10,6 +10,7 @@ mod native;
 mod platform;
 mod projects;
 mod queue;
+mod realtime;
 mod remote;
 mod runtime;
 mod server;

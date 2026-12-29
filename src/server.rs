@@ -1,6 +1,7 @@
 use crate::{
     evidence,
     local::{self, Result, root, unique},
+    realtime::{self, FrameStream},
     storage::{fd_path, open_optional_dir, session_id},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -20,61 +21,6 @@ use tiny_http::{Header, Request, Response, Server};
 
 type Reply = Response<Box<dyn Read + Send>>;
 const SHARE_TTL: Duration = Duration::from_secs(3600);
-const REALTIME_BOUNDARY: &str = "appbox-frame";
-
-struct RealtimeFrameStream {
-    id: String,
-    buffer: Vec<u8>,
-    started: bool,
-    last_frame_hash: Option<u64>,
-}
-
-impl Read for RealtimeFrameStream {
-    fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
-        if output.is_empty() {
-            return Ok(0);
-        }
-        if self.buffer.is_empty() {
-            let frame = loop {
-                let data = match local::request(&self.id, &["frame".into()]) {
-                    Ok(Value::String(data)) => data,
-                    Ok(_) | Err(_) => return Ok(0),
-                };
-                let Ok(frame) = STANDARD.decode(data) else {
-                    return Ok(0);
-                };
-                let mut hasher = DefaultHasher::new();
-                frame.hash(&mut hasher);
-                let hash = hasher.finish();
-                if self.last_frame_hash == Some(hash) {
-                    std::thread::sleep(Duration::from_millis(100));
-                    continue;
-                }
-                self.last_frame_hash = Some(hash);
-                break frame;
-            };
-            let header = if self.started {
-                format!(
-                    "\r\n--{REALTIME_BOUNDARY}\r\nContent-Type: image/png\r\nContent-Length: {}\r\nCache-Control: no-cache\r\n\r\n",
-                    frame.len()
-                )
-            } else {
-                self.started = true;
-                format!(
-                    "--{REALTIME_BOUNDARY}\r\nContent-Type: image/png\r\nContent-Length: {}\r\nCache-Control: no-cache\r\n\r\n",
-                    frame.len()
-                )
-            };
-            self.buffer.extend_from_slice(header.as_bytes());
-            self.buffer.extend_from_slice(&frame);
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        let count = output.len().min(self.buffer.len());
-        output[..count].copy_from_slice(&self.buffer[..count]);
-        self.buffer.drain(..count);
-        Ok(count)
-    }
-}
 
 #[derive(Clone)]
 struct SharedSession {
@@ -788,18 +734,13 @@ impl Service {
                 if !matches!(info["mode"].as_str(), Some("desktop" | "realtime")) {
                     return Ok(json_reply(409, json!({"error":"实时画面需要桌面会话"})));
                 }
-                let stream = RealtimeFrameStream {
-                    id: (*id).to_owned(),
-                    buffer: Vec::new(),
-                    started: false,
-                    last_frame_hash: None,
-                };
+                let stream = FrameStream::new((*id).to_owned());
                 return Ok(Response::new(
                     200.into(),
                     vec![
                         header(
                             "Content-Type",
-                            &format!("multipart/x-mixed-replace; boundary={REALTIME_BOUNDARY}"),
+                            &format!("multipart/x-mixed-replace; boundary={}", realtime::BOUNDARY),
                         ),
                         header("Cache-Control", "no-cache, no-store"),
                         header("Connection", "close"),

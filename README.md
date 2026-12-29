@@ -112,3 +112,7 @@ cargo test 运行单元测试。cargo build 后运行 bash tests/smoke.sh，需 
 设置 FFmpeg 路径后运行 `APPBOX_FFMPEG=/absolute/path/to/ffmpeg python3 tests/mcp_crash.py`，验证 MCP 进程被强制终止时 Worker 会封存录像并清理会话。
 
 [产品总览](docs/zh/README.md) · [中文目录](docs/zh/index.md) · [应用 Profile](docs/zh/profiles.md) · [资源清理](docs/zh/lifecycle.md) · [验收场景](docs/zh/testing.md) · [路线图](docs/zh/roadmap.md)
+
+## 许可
+
+本项目采用 GNU GPL 第 3 版，仅此版本。详见 [LICENSE](LICENSE)。
