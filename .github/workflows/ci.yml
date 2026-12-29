@@ -25,16 +25,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Install Chrome
-        id: chrome
-        uses: browser-actions/setup-chrome@v2
-        with:
-          install-dependencies: true
       - name: Install integration test dependencies
         run: sudo apt-get update && sudo apt-get install --yes ffmpeg xvfb xauth
       - name: Build AppBox
         run: cargo build
+      - name: Check runner Chrome and virtual desktop
+        run: |
+          google-chrome --version
+          target/debug/appbox doctor --experience
       - name: Run browser API integration tests
-        env:
-          APPBOX_CHROME: ${{ steps.chrome.outputs.chrome-path }}
         run: python3 tests/api.py
