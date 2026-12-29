@@ -95,6 +95,8 @@ with tempfile.TemporaryDirectory() as temp:
             api(direct + "/click", {"x": .1, "y": .1}, controller)
             api(direct + "/release", {}, controller)
             assert api(direct + "/wait", {"text": "Clicks: 1", "timeout_ms": 2000})["found"]
+            report = json.loads(subprocess.check_output([CLI, "report", direct], env=env))
+            assert report["checks"][-1]["found"] and report["checks"][-1]["expected_text"] == "Clicks: 1"
         finally:
             api(direct + "/stop", {})
         assert api(direct + "/presence") == {"present": False}

@@ -218,6 +218,7 @@ impl Control {
                 evidence::log(id, "snapshot")?;
                 return Ok(json!({"name":name}));
             }
+            "report" if cmd.len() == 1 => return evidence::report(id),
             "events" => return Ok(json!(evidence::events(id)?)),
             "accessibility" => {
                 let mut tree = session
