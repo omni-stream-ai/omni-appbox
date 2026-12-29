@@ -542,6 +542,9 @@ pub(crate) fn start_session_with_run(
     viewport: Option<ViewportPreset>,
     lifetime: SessionLifetime,
 ) -> Result<String> {
+    if !matches!(mode, "headless" | "desktop" | "realtime") {
+        return Err("mode must be headless, desktop, or realtime".into());
+    }
     validate_name("project", project)?;
     let firefox_profile_path = match &profile {
         SessionProfile::FirefoxPath(path) => Some((*path).to_owned()),
@@ -579,12 +582,20 @@ pub(crate) fn start_native_session(
     run: &crate::projects::ProjectRun,
     viewport: Option<ViewportPreset>,
     lifetime: SessionLifetime,
+    mode: &str,
 ) -> Result<String> {
+    if !matches!(mode, "desktop" | "realtime") {
+        return Err("Native sessions require desktop or realtime mode".into());
+    }
     start_worker(
         project,
         "",
         "",
-        "native",
+        if mode == "realtime" {
+            "native-realtime"
+        } else {
+            "native"
+        },
         WorkerOptions {
             run: Some(run.clone()),
             viewport,
@@ -595,13 +606,24 @@ pub(crate) fn start_native_session(
     )
 }
 
-pub(crate) fn start_android_session(project: &str, lifetime: SessionLifetime) -> Result<String> {
+pub(crate) fn start_android_session(
+    project: &str,
+    lifetime: SessionLifetime,
+    mode: &str,
+) -> Result<String> {
     validate_name("project", project)?;
+    if !matches!(mode, "desktop" | "realtime") {
+        return Err("Android sessions require desktop or realtime mode".into());
+    }
     start_worker(
         project,
         "",
         "",
-        "android",
+        if mode == "realtime" {
+            "android-realtime"
+        } else {
+            "android"
+        },
         WorkerOptions {
             run: None,
             viewport: None,
@@ -1042,7 +1064,19 @@ pub fn worker(args: &[String]) -> Result<()> {
         .map(|value| value.parse::<u32>())
         .transpose()?;
     let firefox_profile_path = args.get(9).filter(|value| !value.is_empty());
-    if (mode == "android"
+    if !matches!(
+        mode.as_str(),
+        "headless"
+            | "desktop"
+            | "realtime"
+            | "native"
+            | "native-realtime"
+            | "android"
+            | "android-realtime"
+    ) {
+        return Err("invalid worker mode".into());
+    }
+    if (matches!(mode.as_str(), "android" | "android-realtime")
         && (!target.is_empty()
             || !profile.is_empty()
             || run.is_some()
@@ -1165,9 +1199,10 @@ fn serve_worker(
     lifetime.check_owner()?;
     let profile_template = profile_template.as_deref();
     let shared_firefox = firefox_profile_path.is_some();
-    let is_native = mode == "native";
-    let is_android = mode == "android";
-    let screen = if mode == "desktop" || is_native {
+    let is_native = matches!(mode, "native" | "native-realtime");
+    let is_android = matches!(mode, "android" | "android-realtime");
+    let realtime = matches!(mode, "realtime" | "native-realtime" | "android-realtime");
+    let screen = if matches!(mode, "desktop" | "realtime" | "native" | "native-realtime") {
         Some(desktop(dir, viewport, lifetime)?)
     } else {
         None
@@ -1315,8 +1350,12 @@ fn serve_worker(
         (Session::Web(browser), app_process, Some(lock))
     };
     lifetime.check_owner()?;
-    let runtime = (is_native || is_android).then_some(mode);
-    let mode = if runtime.is_some() { "desktop" } else { mode };
+    let runtime = (is_native || is_android).then_some(if is_native { "native" } else { "android" });
+    let mode = if runtime.is_some() {
+        if realtime { "realtime" } else { "desktop" }
+    } else {
+        mode
+    };
     let mut info = json!({"project":project,"target":target,"profile":if shared_firefox {"shared-firefox"} else if profile.is_empty(){"temporary"}else{profile},"mode":mode,"display":display,"application":app_process.is_some() || is_android});
     if shared_firefox {
         info["profile_mode"] = json!(if shared_snapshot {

@@ -242,11 +242,13 @@ impl Server {
                     match (&self.project.runtime, tool["name"].as_str()) {
                         (Runtime::Native, Some("appbox_start")) => {
                             tool["inputSchema"]["properties"]["mode"] = json!({
-                                "type":"string","enum":["desktop"],"default":"desktop"
+                                "type":"string","enum":["desktop","realtime"],"default":"desktop"
                             });
                         }
                         (Runtime::Android, Some("appbox_start")) => {
-                            tool["inputSchema"]["properties"] = json!({});
+                            tool["inputSchema"]["properties"]["mode"] = json!({
+                                "type":"string","enum":["desktop","realtime"],"default":"desktop"
+                            });
                         }
                         _ => (),
                     }
@@ -282,12 +284,20 @@ impl Server {
 
     fn call(&mut self, op: &str, args: &Map<String, Value>) -> Result<Value> {
         if self.project.runtime == Runtime::Android && op == "start" {
-            if !args.is_empty() {
-                return Err("Configured Android start takes no arguments".into());
+            let mode = match args.get("mode") {
+                None => "desktop",
+                Some(Value::String(mode)) if matches!(mode.as_str(), "desktop" | "realtime") => {
+                    mode.as_str()
+                }
+                _ => return Err("Android mode must be desktop or realtime".into()),
+            };
+            if args.keys().any(|key| key != "mode") {
+                return Err("Unexpected tool argument".into());
             }
-            let id = crate::projects::start_android_desktop(
+            let id = crate::projects::start_android_desktop_with_mode(
                 &self.project.name,
                 local::SessionLifetime::Mcp(std::process::id()),
+                mode,
             )?;
             self.owned.insert(id.clone());
             return Ok(text_result(json!({"session_id": id})));
@@ -300,20 +310,23 @@ impl Server {
             let mode = match args.get("mode") {
                 None if self.project.runtime == Runtime::Native => "desktop",
                 None => "headless",
-                Some(Value::String(mode)) if matches!(mode.as_str(), "headless" | "desktop") => {
+                Some(Value::String(mode))
+                    if matches!(mode.as_str(), "headless" | "desktop" | "realtime") =>
+                {
                     mode
                 }
-                _ => return Err("mode must be headless or desktop".into()),
+                _ => return Err("mode must be headless, desktop, or realtime".into()),
             };
             let project = &self.project;
             let result = if project.runtime == Runtime::Native {
-                if mode != "desktop" {
-                    return Err("Native AppBox projects require desktop mode".into());
+                if !matches!(mode, "desktop" | "realtime") {
+                    return Err("Native AppBox projects require desktop or realtime mode".into());
                 }
-                crate::projects::start_native_project(
+                crate::projects::start_native_project_with_mode(
                     &project.name,
                     None,
                     local::SessionLifetime::Mcp(std::process::id()),
+                    mode,
                 )
             } else {
                 (self.start_session)(&project.name, &project.target, &project.profile, mode)
@@ -481,7 +494,7 @@ fn tool_parameters(op: &str) -> (Map<String, Value>, Vec<&'static str>) {
     if op == "start" {
         properties.insert(
             "mode".into(),
-            json!({"type": "string", "enum": ["headless", "desktop"], "default": "headless"}),
+            json!({"type": "string", "enum": ["headless", "desktop", "realtime"], "default": "headless"}),
         );
         return (properties, vec![]);
     }
@@ -802,7 +815,7 @@ mod tests {
     fn desktop_is_forwarded_and_invalid_modes_are_rejected() {
         let mut server = server();
         server.start_session = |_, _, _, mode| {
-            assert_eq!(mode, "desktop");
+            assert!(matches!(mode, "desktop" | "realtime"));
             Ok(SESSION.into())
         };
         let invalid = call(&mut server, "appbox_start", json!({"mode": "hidden"}));
@@ -810,6 +823,7 @@ mod tests {
         assert!(server.owned.is_empty());
         call(&mut server, "appbox_start", json!({"mode": "desktop"}));
         assert!(server.owned.contains(SESSION));
+        call(&mut server, "appbox_start", json!({"mode": "realtime"}));
     }
 
     #[test]

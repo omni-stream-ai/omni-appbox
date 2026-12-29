@@ -59,17 +59,18 @@ appbox exchange path orders
 | GET me、health、sessions | 身份、进程健康和有权查看的会话 |
 | GET profile-templates | 所有者查询可用模板名称，返回 `{"templates":["NAME"]}` |
 | POST start、queue | JSON 字段 project、可选 target、可选 profile。省略 target 时读取已保存项目配置。返回会话或队列任务 ID |
-| POST start 的 mode 字段 | Web 项目可传 `desktop` 直接启动交互桌面，省略时启动无头浏览器。直接启动桌面时，省略 Profile 会使用临时 Profile |
+| POST start 的 mode 字段 | Web 项目支持 `headless`、`desktop` 和 `realtime`。原生桌面与 Android 支持 `desktop` 和 `realtime`。实时模式持续提供画面帧，省略时按运行时使用默认模式。直接启动桌面时，省略 Profile 会使用临时 Profile |
 | POST start 的 viewport 字段 | 可选 `mobile`、`tablet`、`laptop`、`pc`，对应 390×844、834×1112、1366×768、1440×900 的 CSS 视口。另开的体验桌面继承所选尺寸 |
 | POST start 的 profile_template 字段 | 所有者可指定 Profile 模板名称。AppBox 将模板设置应用到本次会话的临时 Profile。与 profile、firefox_profile 互斥 |
 | POST start 的 firefox_profile 字段 | 所有者可传 Firefox Profile 的绝对路径，显式复用 Cookie 和站点存储。只允许 Firefox，与 profile、profile_template、temporary_profile 互斥。Profile 空闲时直接复用，Profile 被占用时自动创建快照。原目录不会被删除，快照随会话清理 |
 | POST start 的 managed_lease_seconds 字段、POST {id}/lease | 所有者可设置 1 至 600 秒的会话续租时限。另开的体验桌面继承时限并独立续租。成功续租返回 204。超时按正常停止流程保存证据并清理资源 |
 | GET queue、POST queue/{job}/cancel | 查看队列和取消等待任务 |
-| GET {id}/health、{id}/frame | 文档加载状态和 PNG 画面 |
+| GET {id}/health、{id}/frame、{id}/realtime | 文档加载状态、单张 PNG 画面和 multipart 持续画面流。实时流的 Content-Type 是 `multipart/x-mixed-replace`，连续相同的画面会被跳过 |
 | GET {id}/presence | 所有者查询该会话的 Worker 目录是否还存在。停止或崩溃清理完成后返回 `present: false`，即使证据已过期也可查询 |
 | GET {id}/frame 带 `If-None-Match` | 带上该会话上一张画面的 `ETag` 时，内容相同会返回无正文的 304。实时 Viewer 会自动复用当前画面 |
 | POST {id}/takeover、claim、release | 创建体验副本，申请或释放交互桌面的控制权 |
 | POST {id}/click、drag、scroll、touch、type、key | 坐标 x、y 和终点 toX、toY 为 0 至 1，滚动量 dy 为像素，触摸字段 phase 为 touchStart、touchMove、touchEnd 或 touchCancel，文字字段 text，按键字段 key |
+| POST {id}/automation | Agent 自动操作。请求体加入 `verify: true` 时，返回动作前后画面是否变化的 `changed` 字段，并写入事件日志 |
 | POST {id}/share、revoke | 实时分享传 role 为 viewer 或 controller。证据分享传 `{"scope":"evidence"}`，支持已停止但证据仍保留的会话。撤销作用于该会话的所有分享 |
 | POST {id}/check、wait、snapshot、record、finish、stop | 给定 text 检查或等待网页正文，截图，开始与结束录制，停止会话 |
 | POST {id}/wait | 最多等待 30 秒直到页面正文包含 text，并保存结果截图 |

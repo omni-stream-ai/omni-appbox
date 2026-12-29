@@ -24,11 +24,11 @@ appbox logs LOCAL_SESSION_ID
 
 Omni Code Bridge 的 AppBox 入口可以使用 `target: "configured"`，此时按相同项目标识读取这里保存的目标、Profile 和启动命令。这样 Bridge 不需要复制项目启动参数，仍由 AppBox Worker 负责就绪检查、浏览器启动和停止清理。
 
-原生 Linux 桌面应用使用独立配置，可与同名网页配置并存。通过 `save-native` 保存明确指定的绝对工作目录和 JSON argv 数组。可执行文件及参数必须由项目配置者显式提供，服务 API 只接受已保存的项目名称，不接受调用方传入的命令。使用 `start-native` 启动会话，或通过 API 的 `runtime: "native"` 启动同名配置。每次启动都会使用专用 Xvfb、窗口管理器和独立 HOME/XDG 数据目录。应用进程按当前 AppBox 服务用户权限运行。截图、键盘和鼠标输入、可选 MP4 录制以及停止清理使用同一套会话管理。验收期间需要用户体验桌面时，应单独启动一个新会话。
+原生 Linux 桌面应用使用独立配置，可与同名网页配置并存。通过 `save-native` 保存明确指定的绝对工作目录和 JSON argv 数组。可执行文件及参数必须由项目配置者显式提供，服务 API 只接受已保存的项目名称，不接受调用方传入的命令。使用 `start-native` 启动会话，或通过 API 的 `runtime: "native"` 启动同名配置。每次启动都会使用专用 Xvfb、窗口管理器和独立 HOME/XDG 数据目录。应用进程按当前 AppBox 服务用户权限运行。截图、键盘和鼠标输入、可选 MP4 录制以及停止清理使用同一套会话管理。`start-native` 和 API 都可以传 `mode: "realtime"`。验收期间需要用户体验桌面时，应单独启动一个新会话。
 
 启动命令由用户显式保存，运行时以当前用户权限执行。当前本机 Runner 不限制项目进程的 CPU、内存或工作目录之外的写入，只配置可信项目。配置的目标必须是 localhost 或回环 IP 上的 HTTP URL。Agent 通过 MCP 配置项目名并省略 `APPBOX_MCP_TARGET` 时，使用已保存项目配置；Web API 启动请求省略 `target` 时也采用同一规则。
 
-Android 应用配置保存在 `projects/android/`。使用 `save-android` 保存 AVD 名称、APK 的绝对路径和应用包名。`start-android` 创建独立的模拟器会话，等待 Android 启动后安装 APK 并打开应用，随后输出会话 ID。可用 `appbox platform android screenshot SESSION_ID OUTPUT` 截图，用 `appbox platform android tap SESSION_ID X Y` 点击，验收结束后用 `appbox platform android stop SESSION_ID` 停止会话。
+Android 应用配置保存在 `projects/android/`。使用 `save-android` 保存 AVD 名称、APK 的绝对路径和应用包名。`start-android` 创建独立的模拟器会话，等待 Android 启动后安装 APK 并打开应用，随后输出会话 ID。通过 AppBox REST 或 MCP 启动 Android 体验会话时可以传 `mode: "realtime"`，使用同一套截图、输入、录制和持续画面流。可用 `appbox platform android screenshot SESSION_ID OUTPUT` 截图，用 `appbox platform android tap SESSION_ID X Y` 点击，验收结束后用 `appbox platform android stop SESSION_ID` 停止会话。
 
 项目 Profile 位于 `profiles/<项目>/<名称>/`。创建时可以使用已保存的 Profile 模板作为初始设置。模板保存语言、主题、时区、字体/字号、书签和扩展引用。
 

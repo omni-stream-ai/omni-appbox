@@ -20,6 +20,61 @@ use tiny_http::{Header, Request, Response, Server};
 
 type Reply = Response<Box<dyn Read + Send>>;
 const SHARE_TTL: Duration = Duration::from_secs(3600);
+const REALTIME_BOUNDARY: &str = "appbox-frame";
+
+struct RealtimeFrameStream {
+    id: String,
+    buffer: Vec<u8>,
+    started: bool,
+    last_frame_hash: Option<u64>,
+}
+
+impl Read for RealtimeFrameStream {
+    fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+        if output.is_empty() {
+            return Ok(0);
+        }
+        if self.buffer.is_empty() {
+            let frame = loop {
+                let data = match local::request(&self.id, &["frame".into()]) {
+                    Ok(Value::String(data)) => data,
+                    Ok(_) | Err(_) => return Ok(0),
+                };
+                let Ok(frame) = STANDARD.decode(data) else {
+                    return Ok(0);
+                };
+                let mut hasher = DefaultHasher::new();
+                frame.hash(&mut hasher);
+                let hash = hasher.finish();
+                if self.last_frame_hash == Some(hash) {
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+                self.last_frame_hash = Some(hash);
+                break frame;
+            };
+            let header = if self.started {
+                format!(
+                    "\r\n--{REALTIME_BOUNDARY}\r\nContent-Type: image/png\r\nContent-Length: {}\r\nCache-Control: no-cache\r\n\r\n",
+                    frame.len()
+                )
+            } else {
+                self.started = true;
+                format!(
+                    "--{REALTIME_BOUNDARY}\r\nContent-Type: image/png\r\nContent-Length: {}\r\nCache-Control: no-cache\r\n\r\n",
+                    frame.len()
+                )
+            };
+            self.buffer.extend_from_slice(header.as_bytes());
+            self.buffer.extend_from_slice(&frame);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let count = output.len().min(self.buffer.len());
+        output[..count].copy_from_slice(&self.buffer[..count]);
+        self.buffer.drain(..count);
+        Ok(count)
+    }
+}
 
 #[derive(Clone)]
 struct SharedSession {
@@ -398,6 +453,7 @@ impl Service {
                     "direct-browser-desktop",
                     "native-desktop",
                     "android-desktop",
+                    "realtime-mode",
                     "viewport-presets",
                     "managed-session-lease",
                     "session-presence",
@@ -494,19 +550,29 @@ impl Service {
                 let managed_lease_seconds =
                     local::parse_managed_lease_seconds(body.get("managed_lease_seconds"))?;
                 if body["runtime"] == "android" {
+                    let mode = match body.get("mode") {
+                        None => "desktop",
+                        Some(Value::String(mode))
+                            if matches!(mode.as_str(), "desktop" | "realtime") =>
+                        {
+                            mode.as_str()
+                        }
+                        _ => return Err("Android mode must be desktop or realtime".into()),
+                    };
                     if body.as_object().is_none_or(|fields| {
                         fields.keys().any(|field| {
                             !matches!(
                                 field.as_str(),
-                                "project" | "runtime" | "managed_lease_seconds"
+                                "project" | "runtime" | "mode" | "managed_lease_seconds"
                             )
                         })
                     }) {
                         return Err("unexpected field for Android session".into());
                     }
-                    let id = crate::projects::start_android_desktop(
+                    let id = crate::projects::start_android_desktop_with_mode(
                         project,
                         managed_lease_seconds.into(),
+                        mode,
                     )?;
                     return Ok(json_reply(200, json!({"id":id})));
                 }
@@ -514,12 +580,22 @@ impl Service {
                 if let Some(runtime) = body.get("runtime") {
                     match runtime.as_str() {
                         Some("native") => {
+                            let mode = match body.get("mode") {
+                                None => "desktop",
+                                Some(Value::String(mode))
+                                    if matches!(mode.as_str(), "desktop" | "realtime") =>
+                                {
+                                    mode.as_str()
+                                }
+                                _ => return Err("Native mode must be desktop or realtime".into()),
+                            };
                             if body.as_object().is_none_or(|fields| {
                                 fields.keys().any(|field| {
                                     !matches!(
                                         field.as_str(),
                                         "project"
                                             | "runtime"
+                                            | "mode"
                                             | "viewport"
                                             | "managed_lease_seconds"
                                     )
@@ -527,10 +603,11 @@ impl Service {
                             }) {
                                 return Err("unexpected field for native session".into());
                             }
-                            let id = crate::projects::start_native_project(
+                            let id = crate::projects::start_native_project_with_mode(
                                 project,
                                 viewport,
                                 managed_lease_seconds.into(),
+                                mode,
                             )?;
                             return Ok(json_reply(200, json!({"id":id})));
                         }
@@ -543,6 +620,7 @@ impl Service {
                     Some(mode) => match mode.as_str() {
                         Some("headless") => "headless",
                         Some("desktop") => "desktop",
+                        Some("realtime") => "realtime",
                         _ => return Err("invalid browser mode".into()),
                     },
                 };
@@ -578,7 +656,7 @@ impl Service {
                     }
                     SessionProfile::FirefoxPath(name)
                 } else if profile.is_empty() {
-                    if mode == "desktop" {
+                    if matches!(mode, "desktop" | "realtime") {
                         SessionProfile::Temporary
                     } else {
                         SessionProfile::Default
@@ -705,6 +783,33 @@ impl Service {
                 )
                 .boxed());
             }
+            ("GET", ["api", id, "realtime"]) if visible(id) => {
+                let info = remote(id, "info")?;
+                if !matches!(info["mode"].as_str(), Some("desktop" | "realtime")) {
+                    return Ok(json_reply(409, json!({"error":"实时画面需要桌面会话"})));
+                }
+                let stream = RealtimeFrameStream {
+                    id: (*id).to_owned(),
+                    buffer: Vec::new(),
+                    started: false,
+                    last_frame_hash: None,
+                };
+                return Ok(Response::new(
+                    200.into(),
+                    vec![
+                        header(
+                            "Content-Type",
+                            &format!("multipart/x-mixed-replace; boundary={REALTIME_BOUNDARY}"),
+                        ),
+                        header("Cache-Control", "no-cache, no-store"),
+                        header("Connection", "close"),
+                    ],
+                    Box::new(stream),
+                    None,
+                    None,
+                )
+                .boxed());
+            }
             ("GET", ["api", id, "events"]) if visible(id) => json!(evidence::events(id)?),
             ("GET", ["api", id, "report"]) if visible(id) => evidence::report(id)?,
             ("GET", ["api", id, "console"]) if operator && visible(id) => {
@@ -779,7 +884,7 @@ impl Service {
                                 if info["control_available"] == false {
                                     return Err("当前会话仅支持查看画面".into());
                                 }
-                                if info["mode"] != "desktop" {
+                                if !matches!(info["mode"].as_str(), Some("desktop" | "realtime")) {
                                     return Err("请先开启交互桌面".into());
                                 }
                             }

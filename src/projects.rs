@@ -80,7 +80,7 @@ pub fn run(args: &[String]) -> Result<()> {
 }
 
 fn usage() -> &'static str {
-    "usage: appbox project list [--templates] | project save NAME TARGET [--template] [--profile NAME] [--run-dir PATH --run-json JSON_ARGV] | project save-native NAME --run-dir PATH --run-json JSON_ARGV | project start-native NAME [--viewport PRESET] | project save-android NAME --avd AVD --apk PATH --package PACKAGE | project start-android NAME | project detect TARGET | project start NAME [--template] [--profile NAME | --firefox-profile PATH | --profile-template NAME] [--mode headless|desktop] | profile create personal PROJECT NAME [--template NAME] | profile create template NAME | profile import personal PROJECT NAME INPUT | profile import-bookmarks personal PROJECT NAME CHROME_BOOKMARKS | profile import-preferences personal PROJECT NAME CHROME_PREFERENCES | profile import template NAME INPUT | profile import-extension personal PROJECT NAME DIR | profile import-firefox personal PROJECT NAME DIR | profile export personal PROJECT NAME OUTPUT | profile export template NAME OUTPUT"
+    "usage: appbox project list [--templates] | project save NAME TARGET [--template] [--profile NAME] [--run-dir PATH --run-json JSON_ARGV] | project save-native NAME --run-dir PATH --run-json JSON_ARGV | project start-native NAME [--viewport PRESET] [--mode desktop|realtime] | project save-android NAME --avd AVD --apk PATH --package PACKAGE | project start-android NAME | project detect TARGET | project start NAME [--template] [--profile NAME | --firefox-profile PATH | --profile-template NAME] [--mode headless|desktop|realtime] | profile create personal PROJECT NAME [--template NAME] | profile create template NAME | profile import personal PROJECT NAME INPUT | profile import-bookmarks personal PROJECT NAME CHROME_BOOKMARKS | profile import-preferences personal PROJECT NAME CHROME_PREFERENCES | profile import template NAME INPUT | profile import-extension personal PROJECT NAME DIR | profile import-firefox personal PROJECT NAME DIR | profile export personal PROJECT NAME OUTPUT | profile export template NAME OUTPUT"
 }
 
 fn run_project(args: &[String]) -> Result<()> {
@@ -254,8 +254,8 @@ fn project_start(args: &[String]) -> Result<()> {
             "--mode" if !mode_set && index + 1 < args.len() => {
                 index += 1;
                 mode = args[index].as_str();
-                if mode != "headless" && mode != "desktop" {
-                    return Err("mode must be headless or desktop".into());
+                if !matches!(mode, "headless" | "desktop" | "realtime") {
+                    return Err("mode must be headless, desktop, or realtime".into());
                 }
                 mode_set = true;
             }
@@ -288,14 +288,32 @@ fn project_save_native(args: &[String]) -> Result<()> {
 
 fn project_start_native(args: &[String]) -> Result<()> {
     use crate::browser::ViewportPreset;
-    let (name, viewport) = match args {
-        [name] => (name, None),
-        [name, flag, value] if flag == "--viewport" => (name, Some(ViewportPreset::parse(value)?)),
-        _ => return Err(usage().into()),
+    let Some(name) = args.first() else {
+        return Err(usage().into());
     };
+    let mut viewport = None;
+    let mut mode = "desktop";
+    let mut index = 1;
+    while index < args.len() {
+        match args.get(index).map(String::as_str) {
+            Some("--viewport") if index + 1 < args.len() && viewport.is_none() => {
+                index += 1;
+                viewport = Some(ViewportPreset::parse(&args[index])?);
+            }
+            Some("--mode") if index + 1 < args.len() && mode == "desktop" => {
+                index += 1;
+                mode = args[index].as_str();
+                if !matches!(mode, "desktop" | "realtime") {
+                    return Err("native mode must be desktop or realtime".into());
+                }
+            }
+            _ => return Err(usage().into()),
+        }
+        index += 1;
+    }
     println!(
         "{}",
-        start_native_project(name, viewport, SessionLifetime::Independent)?
+        start_native_project_with_mode(name, viewport, SessionLifetime::Independent, mode)?
     );
     Ok(())
 }
@@ -329,8 +347,17 @@ pub(crate) fn start_native_project(
     viewport: Option<crate::browser::ViewportPreset>,
     lifetime: SessionLifetime,
 ) -> Result<String> {
+    start_native_project_with_mode(name, viewport, lifetime, "desktop")
+}
+
+pub(crate) fn start_native_project_with_mode(
+    name: &str,
+    viewport: Option<crate::browser::ViewportPreset>,
+    lifetime: SessionLifetime,
+    mode: &str,
+) -> Result<String> {
     let run = read_native_project(&local::root()?, name)?;
-    local::start_native_session(name, &run, viewport, lifetime)
+    local::start_native_session(name, &run, viewport, lifetime, mode)
 }
 
 fn project_save_android(args: &[String]) -> Result<()> {
@@ -429,7 +456,15 @@ pub(crate) fn has_android_project(name: &str) -> bool {
 }
 
 pub(crate) fn start_android_desktop(name: &str, lifetime: SessionLifetime) -> Result<String> {
-    local::start_android_session(name, lifetime)
+    start_android_desktop_with_mode(name, lifetime, "desktop")
+}
+
+pub(crate) fn start_android_desktop_with_mode(
+    name: &str,
+    lifetime: SessionLifetime,
+    mode: &str,
+) -> Result<String> {
+    local::start_android_session(name, lifetime, mode)
 }
 
 fn android_project_from_value(value: &Value) -> Result<AndroidProject> {

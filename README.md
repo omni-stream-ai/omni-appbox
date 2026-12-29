@@ -11,6 +11,8 @@ target/debug/appbox serve
 
 打开 http://127.0.0.1:8790，使用终端显示的令牌登录。录屏需 FFmpeg，按需桌面需 Xvfb 和 xauth。
 
+浏览器、原生桌面和 Android 会话都支持 `realtime` 模式。REST/MCP 启动时传 `mode: "realtime"`，或在控制台选择对应模式。实时会话保留现有截图、输入和录制接口，并额外提供持续 multipart 画面流。画面流会跳过连续相同的帧。
+
 [运行手册与 API](docs/zh/operations.md) · [项目和模板](docs/zh/projects.md) · [Agent MCP](docs/zh/mcp.md) · [Android 与虚拟机](docs/zh/platform.md) · [团队](docs/zh/team.md) · [远程节点](docs/zh/remote.md)
 
 ## 本机试用

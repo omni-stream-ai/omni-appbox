@@ -480,9 +480,18 @@
                 <select class="text-input" name="runtime">
                   <option value="browser">无头浏览器</option>
                   <option value="desktop">浏览器体验桌面</option>
+                  <option value="realtime">浏览器实时模式</option>
                   <option value="native">原生 Linux 应用</option>
                   <option value="android">Android 体验桌面</option>
                 </select>
+              </label>
+              <label class="field" id="modeField" hidden>
+                <span class="field-label">会话模式</span>
+                <select class="text-input" name="mode">
+                  <option value="desktop">交互桌面</option>
+                  <option value="realtime">实时模式</option>
+                </select>
+                <span class="field-hint">实时模式持续提供画面帧，适用于浏览器、桌面应用和 Android。</span>
               </label>
               <label class="field">
                 <span class="field-label">项目名称</span>
@@ -727,7 +736,7 @@
       }
 
       function supportsControl(session) {
-        return !!session && session.mode === "desktop" && session.control_available !== false;
+        return !!session && (session.mode === "desktop" || session.mode === "realtime") && session.control_available !== false;
       }
 
       function holdsControl() {
@@ -983,7 +992,7 @@
       function renderSessionList() {
         $("#sessionCount").textContent = String(state.sessions.length);
         $("#statSessions").textContent = String(state.sessions.length);
-        $("#statDesktops").textContent = String(state.sessions.filter(function (session) { return session.mode === "desktop"; }).length);
+        $("#statDesktops").textContent = String(state.sessions.filter(function (session) { return session.mode === "desktop" || session.mode === "realtime"; }).length);
         $("#statRecording").textContent = String(state.sessions.filter(function (session) { return !!session.recording; }).length);
         if (!state.sessions.length) {
           sessionList.innerHTML = '<div class="feed-empty" style="padding:8px 10px">暂无运行中的会话</div>';
@@ -993,8 +1002,8 @@
           var id = escapeHtml(session.id);
           var project = escapeHtml(session.project || "未命名项目");
           var runtime = escapeHtml(sessionRuntimeLabel(session));
-          var isDesktop = session.mode === "desktop";
-          var label = (isDesktop ? "交互桌面" : "无头会话") + (session.application ? " · 项目运行中" : "");
+          var isDesktop = session.mode === "desktop" || session.mode === "realtime";
+          var label = (session.mode === "realtime" ? "实时模式" : (isDesktop ? "交互桌面" : "无头会话")) + (session.application ? " · 项目运行中" : "");
           return '<button type="button" class="session-item' + (String(session.id) === String(state.selectedId) ? " selected" : "") + '" data-select="' + id + '">' +
             '<span class="session-dot' + (isDesktop ? " desktop" : "") + '"></span>' +
             '<span><span class="session-name">' + project + '</span><span class="session-detail">' + label + " · " + runtime + '</span></span></button>';
@@ -1025,7 +1034,9 @@
         if (session.project && !exchangeProjectInput.value) exchangeProjectInput.value = session.project;
         var runtimeLabel = sessionRuntimeLabel(session);
         $("#selectedMeta").textContent = "会话 " + String(session.id) + " · " + runtimeLabel;
-        var modeBadge = session.mode === "desktop" ? '<span class="badge green">交互桌面</span>' : '<span class="badge">无头会话</span>';
+        var modeBadge = session.mode === "realtime"
+          ? '<span class="badge green"><span class="mini-dot"></span>实时模式</span>'
+          : (session.mode === "desktop" ? '<span class="badge green">交互桌面</span>' : '<span class="badge">无头会话</span>');
         var controlBadge = supportsControl(session)
           ? (session.occupied ? '<span class="badge orange"><span class="mini-dot"></span>控制权已占用</span>' : '<span class="badge green">可申请控制权</span>')
           : "";
@@ -1040,7 +1051,7 @@
 
         var buttons = '<button class="btn compact" type="button" data-action="refresh">刷新</button>';
         if (canManage() || state.role === "operator") {
-          if (session.mode !== "desktop" || session.runtime === "native" || session.runtime === "android") buttons += '<button class="btn soft" type="button" data-action="takeover">开启独立交互桌面</button>';
+          if (!supportsControl(session) && (session.runtime === "native" || session.runtime === "android" || session.mode === "headless")) buttons += '<button class="btn soft" type="button" data-action="takeover">开启独立交互桌面</button>';
           if (supportsControl(session)) buttons += session.control
             ? '<button class="btn soft" type="button" data-action="release">释放控制权</button>'
             : '<button class="btn primary" type="button" data-action="claim">申请控制权</button>';
@@ -1071,7 +1082,7 @@
         } else if (holdsControl()) {
           $("#interactionHint").textContent = "等待实时画面恢复后即可继续操作。";
           $("#controlFootnote").textContent = "画面暂不可操作。";
-        } else if (selectedSession() && selectedSession().mode !== "desktop") {
+        } else if (selectedSession() && !supportsControl(selectedSession())) {
           $("#interactionHint").textContent = "当前为无头会话，可按需开启独立交互桌面。";
           $("#controlFootnote").textContent = "开启交互桌面后即可输入。";
         } else if (state.role === "viewer") {
@@ -1588,13 +1599,14 @@
       var androidAvailableAvds = [];
       function updateStartRuntime() {
         var runtime = startForm.elements.runtime.value;
-        var browser = runtime === "browser" || runtime === "desktop";
+        var browser = runtime === "browser" || runtime === "desktop" || runtime === "realtime";
         startForm.querySelectorAll("[data-browser-field]").forEach(function (field) {
           field.hidden = !browser;
           field.querySelector("input").disabled = !browser;
         });
         $("#enqueueField").hidden = runtime !== "browser";
         startForm.elements.enqueue.disabled = runtime !== "browser";
+        $("#modeField").hidden = runtime !== "native" && runtime !== "android";
         $("#nativeConfigHint").hidden = runtime !== "native";
         $("#androidConfigHint").hidden = runtime !== "android";
         var androidPanel = $("#androidConfigPanel");
@@ -1695,10 +1707,12 @@
           var body = { project: String(data.get("project") || "").trim() };
           if (runtime === "native" || runtime === "android") {
             body.runtime = runtime;
+            body.mode = String(data.get("mode") || "desktop");
           } else {
             body.target = String(data.get("target") || "").trim();
             body.profile = String(data.get("profile") || "").trim();
             if (runtime === "desktop") body.mode = "desktop";
+            if (runtime === "realtime") body.mode = "realtime";
           }
           var result = await requestJson(queued ? "queue":"start", {
             method: "POST",

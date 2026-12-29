@@ -4,7 +4,10 @@ use crate::{
     local::{Result, Session},
 };
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    time::{Duration, Instant},
+};
 
 #[derive(Default)]
 pub struct Control {
@@ -97,6 +100,7 @@ impl Control {
             "automation"
                 if user.is_none()
                     && (info["mode"] == "headless"
+                        || info["mode"] == "realtime"
                         || matches!(info["runtime"].as_str(), Some("native" | "android"))) =>
             {
                 if self.owner.is_some() {
@@ -104,18 +108,29 @@ impl Control {
                 }
                 let data: Value = serde_json::from_str(cmd.get(1).ok_or("missing payload")?)?;
                 let op = data["action"].as_str().ok_or("missing action")?;
+                let verify = data["verify"] == true;
                 if !matches!(op, "click" | "type" | "key" | "scroll" | "drag")
                     || (op == "drag"
                         && !matches!(info["runtime"].as_str(), Some("native" | "android")))
                 {
                     return Err("unsupported automation action".into());
                 }
+                let before = verify.then(|| session.screenshot(false)).transpose()?;
                 let result = remote_input(session, op, &data)?;
+                if let Some(before) = before {
+                    let after = session.screenshot(false)?;
+                    let changed = frame_hash(&before) != frame_hash(&after);
+                    evidence::log(
+                        id,
+                        &format!("{op} · {}", if changed { "changed" } else { "unchanged" }),
+                    )?;
+                    return Ok(json!({"changed":changed,"result":result}));
+                }
                 evidence::log(id, op)?;
                 return Ok(result);
             }
             "claim" => {
-                if info["mode"] != "desktop"
+                if !matches!(info["mode"].as_str(), Some("desktop" | "realtime"))
                     || info["control_available"] == false
                     || (self.owner.is_some() && !mine)
                 {
@@ -259,6 +274,12 @@ impl Control {
         )?;
         Ok(Value::Null)
     }
+}
+
+fn frame_hash(frame: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    frame.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn remote_input(session: &mut Session, op: &str, data: &Value) -> Result<Value> {

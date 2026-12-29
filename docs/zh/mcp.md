@@ -51,7 +51,7 @@ APPBOX_MCP_TARGET = "/srv/demo/dist"
 
 | 工具 | 参数 | 结果 |
 | --- | --- | --- |
-| `appbox_start` | 浏览器可选 `mode`，默认为 `headless`，也可传 `desktop`。原生桌面省略时启动隔离桌面 | 返回含 `session_id` 的 JSON 对象 |
+| `appbox_start` | 浏览器可选 `mode`，支持 `headless`、`desktop` 和 `realtime`。原生桌面与 Android 支持 `desktop` 和 `realtime` | 返回含 `session_id` 的 JSON 对象 |
 | `appbox_info` | `session_id` | 返回项目、浏览器模式、配置及控制和录像状态，省略启动目标 |
 | `appbox_logs` | `session_id` | 返回项目启动进程日志末尾，日志文件上限为 16 MiB，单次读取末尾最多 16 KiB |
 | `appbox_screenshot` | `session_id` | 返回 `image/png` 图像内容，数据为 base64 |
