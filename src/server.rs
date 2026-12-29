@@ -314,6 +314,16 @@ impl Service {
                 .with_header(header("Content-Type", "text/html; charset=utf-8"))
                 .boxed());
         }
+        if method == "GET" && path == "/app.js" {
+            return Ok(Response::from_string(include_str!("../web/app.js"))
+                .with_header(header("Content-Type", "text/javascript; charset=utf-8"))
+                .boxed());
+        }
+        if method == "GET" && path == "/style.css" {
+            return Ok(Response::from_string(include_str!("../web/style.css"))
+                .with_header(header("Content-Type", "text/css; charset=utf-8"))
+                .boxed());
+        }
         let token = field(req, "Authorization")
             .and_then(|v| v.strip_prefix("Bearer "))
             .unwrap_or("");

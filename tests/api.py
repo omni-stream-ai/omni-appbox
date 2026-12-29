@@ -37,6 +37,14 @@ with tempfile.TemporaryDirectory() as temp:
         while line and not line.startswith("AppBox http://"):
             line = server.stdout.readline()
         url = line.split()[1].rstrip("/")
+        for path, media_type, marker in (
+            ("/", "text/html", 'src="/app.js"'),
+            ("/app.js", "text/javascript", "function initialize()"),
+            ("/style.css", "text/css", "--ink:"),
+        ):
+            with urlopen(url + path, timeout=20) as response:
+                assert response.headers.get_content_type() == media_type
+                assert marker.encode() in response.read()
         api("me",token="invalid",status=401)
         assert "headless-automation" in api("me")["capabilities"]
         assert "viewport-presets" in api("me")["capabilities"]
