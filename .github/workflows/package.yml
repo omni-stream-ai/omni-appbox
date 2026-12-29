@@ -1,0 +1,91 @@
+name: Package
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and smoke test Linux runtime
+        run: |
+          cargo build --release --locked
+          mkdir dist
+          cp target/release/appbox dist/
+          dist/appbox --help
+          cp -r README.md LICENSE examples docs dist/
+          cd dist && sha256sum appbox > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: appbox-linux-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
+  host:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos
+            runner: macos-15
+            arch: x64
+            target: x86_64-apple-darwin
+          - os: macos
+            runner: macos-15
+            arch: arm64
+            target: aarch64-apple-darwin
+          - os: windows
+            runner: windows-2025
+            arch: x64
+            target: x86_64-pc-windows-msvc
+          - os: windows
+            runner: windows-2025
+            arch: arm64
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: appbox-linux-${{ matrix.arch }}
+          path: dist
+      - name: Embed matching Linux runtime in native launcher
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup target add "$TARGET"
+          rustc --edition 2024 -O --target "$TARGET" packaging/launcher.rs -o launcher${{ runner.os == 'Windows' && '.exe' || '' }}
+          cd dist
+          rm appbox
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            mv ../launcher.exe appbox.exe
+            sha256sum appbox.exe > SHA256SUMS
+          else
+            mv ../launcher appbox
+            shasum -a 256 appbox > SHA256SUMS
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: appbox-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error

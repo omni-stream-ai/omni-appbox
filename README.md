@@ -10,6 +10,41 @@ AppBox 是一个在 Linux 上运行的应用验收工具。给它一个可信的
 
 运行时依赖 Linux 的进程管理接口和 `/proc`。Windows 和 macOS 脚本把程序装在 Linux 环境内。浏览器、被测服务和 AppBox 建议放在同一个 Linux 环境中，宿主机浏览器可用于访问控制台。
 
+### 下载预编译包
+
+登录 GitHub，打开 [Package 工作流](https://github.com/omni-stream-ai/omni-appbox/actions/workflows/package.yml)，选择成功的运行记录，在页面底部的 Artifacts 下载并解压对应的 ZIP。每次推送到 `main`、推送 `v*` 标签或手动运行工作流都会打包。包内含可执行文件、SHA256SUMS、许可证、文档和示例。
+
+| 宿主系统 | Intel / AMD 64 位 | ARM64 | 执行环境 |
+| --- | --- | --- | --- |
+| Linux | appbox-linux-x64 | appbox-linux-arm64 | 本机 Linux |
+| macOS | appbox-macos-x64 | appbox-macos-arm64 | Lima 的 appbox 实例 |
+| Windows | appbox-windows-x64 | appbox-windows-arm64 | WSL 2，默认 Debian |
+
+预编译包不需要 Rust。Windows 和 macOS 包内是原生 CLI 启动器，内嵌同架构 Linux 运行时。先按下方第 1 步准备对应的 Linux 环境，跳过 Git 克隆。在 Linux 内安装浏览器（Debian 可执行 `sudo apt-get update && sudo apt-get install -y chromium`），再回到宿主机解压目录。Linux 运行时需要 glibc，建议使用 Debian 13 或 Ubuntu 24.04 及以上。
+
+**Linux 和 macOS**
+
+```sh
+shasum -a 256 -c SHA256SUMS  # Linux 也可用 sha256sum -c SHA256SUMS
+chmod +x ./appbox
+if [ "$(uname -s)" = Darwin ]; then ./appbox --install-runtime; fi
+./appbox doctor
+./appbox serve
+```
+
+**Windows PowerShell**
+
+```powershell
+if ((Get-FileHash .ppbox.exe).Hash -ne (Get-Content .\SHA256SUMS).Split(' ')[0]) { throw 'SHA256 mismatch' }
+.ppbox.exe --install-runtime
+.ppbox.exe doctor
+.ppbox.exe serve
+```
+
+Windows 可提前设置 `$env:APPBOX_WSL_DISTRO = 'Ubuntu'` 选择发行版。首次使用和更新 Windows / macOS 包时执行一次 `--install-runtime`，将内置程序安装到 Linux 的 `~/.local/lib/appbox/appbox`。后续通过宿主机启动器调用，目录、截图路径和 localhost 均按 Linux 环境解释，请使用 Linux 绝对路径。启动器未做平台代码签名或公证。
+
+### 从源码安装
+
 ### 1. 获取源码，准备 Linux 环境
 
 在宿主机安装 Git，用普通用户在个人目录下执行。macOS 请放在 Lima 默认共享的用户目录内，Windows 请使用 WSL 可访问的本地磁盘。
